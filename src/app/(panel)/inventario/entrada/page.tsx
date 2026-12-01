@@ -34,7 +34,7 @@ export default async function PaginaEntrada({ searchParams }: { searchParams: Pr
   const inicial: Record<string, number> = {};
   if (pedido) {
     const lista = await casos.obtenerListaDeCompra.ejecutar(Number(pedido));
-    // La lista pide en la misma unidad en que aquí se captura (piezas, botes o gramos).
+    // La lista pide en la misma unidad en que aquí se captura (piezas, botes o porciones).
     for (const r of lista.renglones) inicial[r.producto.id] = r.pedir;
   }
 

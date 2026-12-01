@@ -29,7 +29,7 @@ export const CATALOGO_INICIAL: ProductoDeCatalogo[] = [
   { clave: "cafe", nombre: "Café americano", categoria: "bebidas", unidad: "pieza", nota: "Vaso servido" },
   { clave: "electrolitos-sobre", nombre: "Electrolitos en sobre", categoria: "bebidas", unidad: "pieza", nota: "Para preparar en agua" },
   // Suplementos a granel
-  { clave: "whey-scoop", nombre: "Proteína whey (por scoop)", categoria: "suplementos", unidad: "gramo", porcionGramos: 30, porcionNombre: "scoop", envaseGramos: 907, nota: "Se sirve del bote" },
+  { clave: "whey-scoop", nombre: "Proteína whey (por scoop)", categoria: "suplementos", unidad: "gramo", porcionGramos: 30, porcionNombre: "scoop", envaseGramos: 900, nota: "Se sirve del bote" },
   { clave: "creatina-servicio", nombre: "Creatina (por servicio)", categoria: "suplementos", unidad: "gramo", porcionGramos: 5, porcionNombre: "servicio", envaseGramos: 300, nota: "Se sirve del bote" },
   { clave: "pre-servicio", nombre: "Pre-entreno (por servicio)", categoria: "suplementos", unidad: "gramo", porcionGramos: 10, porcionNombre: "servicio", envaseGramos: 300, nota: "Se sirve del bote" },
   { clave: "bcaa-servicio", nombre: "Aminoácidos BCAA (por servicio)", categoria: "suplementos", unidad: "gramo", porcionGramos: 10, porcionNombre: "servicio", envaseGramos: 300, nota: "Se sirve del bote" },

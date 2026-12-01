@@ -72,9 +72,9 @@ export interface RenglonDeCompra {
   promedioDiario: number;
   /** Para cuántos días alcanza lo que hay (null si no se ha vendido). */
   diasQueAlcanza: number | null;
-  /** Cuánto pedir: piezas, o a granel, botes (si se sabe su contenido) o gramos. */
+  /** Cuánto pedir: piezas, o a granel, botes (si se sabe su contenido) o porciones. */
   pedir: number;
-  pedirEn: "piezas" | "botes" | "gramos";
+  pedirEn: "piezas" | "botes" | "porciones";
   /** Lo mismo en la unidad de la existencia (piezas o gramos), para registrar la llegada. */
   pedirUnidades: number;
   costoEstimado: number | null;
@@ -131,8 +131,10 @@ export class ObtenerListaDeCompra {
       }
 
       const enBotes = esGranel(p) && p.envaseGramos;
-      const pedir = enBotes ? Math.ceil(faltan / p.envaseGramos!) : faltan;
-      const pedirUnidades = enBotes ? pedir * p.envaseGramos! : pedir;
+      // Se pide en botes completos; si no se sabe cuánto rinde el bote, en porciones.
+      const porUnidadPedida = esGranel(p) ? p.envaseGramos || p.porcionGramos || 1 : 1;
+      const pedir = Math.ceil(faltan / porUnidadPedida);
+      const pedirUnidades = pedir * porUnidadPedida;
       const costoUnidad = costoPorUnidad(p);
       const urgencia: Urgencia =
         p.stock <= 0 ? "agotado" : diasQueAlcanza !== null && diasQueAlcanza <= 3 ? "urgente" : diasQueAlcanza !== null && diasQueAlcanza <= cobertura ? "pronto" : "al_minimo";
@@ -143,7 +145,7 @@ export class ObtenerListaDeCompra {
         promedioDiario,
         diasQueAlcanza,
         pedir,
-        pedirEn: esGranel(p) ? (enBotes ? "botes" : "gramos") : "piezas",
+        pedirEn: esGranel(p) ? (enBotes ? "botes" : "porciones") : "piezas",
         pedirUnidades,
         costoEstimado: costoUnidad === null ? null : Math.round(costoUnidad * pedirUnidades * 100) / 100,
       });

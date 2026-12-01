@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useActionState, useState, useTransition } from "react";
-import { CATEGORIAS_PRODUCTO, type CategoriaProducto, type DatosProducto, type UnidadProducto } from "@/domain/entities/Producto";
+import { CATEGORIAS_PRODUCTO, type CategoriaProducto, type DatosProducto, PORCION_INTERNA, porcionesPorBote, type UnidadProducto } from "@/domain/entities/Producto";
 import { estadoInicial } from "@/presentation/acciones/estadoFormulario";
 import { BotonEnviar } from "@/presentation/components/BotonEnviar";
 import { LIMITES } from "@/domain/shared/reglas";
@@ -16,18 +16,10 @@ import { Selector } from "@/presentation/components/formulario/Selector";
 import { Emblema } from "@/presentation/components/pictogramas/Emblema";
 import { dibujoDeProducto, enlaceDeFoto } from "@/presentation/components/pictogramas/elegir";
 import { SelectorSegmentado } from "@/presentation/components/SelectorSegmentado";
+import { formatearDinero } from "@/shared/formato";
 import { accionCrearProducto, accionEditarProducto, accionReactivarProducto, accionRevisarProducto } from "./acciones";
 
-const FORMAS = { pieza: "Por pieza", gramo: "A granel (por scoop o gramos)" };
-
-/** Presentaciones comunes de proteína y creatina. */
-const TAMANOS = [
-  { texto: "300 g", gramos: 300 },
-  { texto: "1 kg", gramos: 1000 },
-  { texto: "2 lb", gramos: 907 },
-  { texto: "5 lb", gramos: 2268 },
-  { texto: "10 lb", gramos: 4536 },
-];
+const FORMAS = { pieza: "Por pieza", gramo: "Por scoop o servicio" };
 
 /**
  * Alta o edición de un producto. El stock no se edita aquí: cambia con movimientos.
@@ -66,8 +58,12 @@ export function FormularioProducto({
   }
   const [unidad, setUnidad] = useState<UnidadProducto>((v.unidad as UnidadProducto) || "pieza");
   const [nombrePorcion, setNombrePorcion] = useState(v.porcionNombre || "scoop");
-  const [porcion, setPorcion] = useState(v.porcionGramos || "30");
-  const [envase, setEnvase] = useState(v.envaseGramos || "");
+  // Lo único que se pregunta es cuántos scoops salen de un bote. El peso es interno: el que ya
+  // tenía el producto o, si es nuevo, uno fijo (así la cuenta de scoops siempre es exacta).
+  const porcionGramos = Number(v.porcionGramos) || PORCION_INTERNA;
+  const [rindeGuardado] = useState(() => String(porcionesPorBote({ porcionGramos, envaseGramos: Number(v.envaseGramos) || null }) ?? ""));
+  const [rinde, setRinde] = useState(rindeGuardado);
+  const [precio, setPrecio] = useState(v.precioVenta ?? "");
   const [inicial, setInicial] = useState(v.stockInicial ?? "");
   const [minimo, setMinimo] = useState(v.stockMinimo ?? "3");
   // Para la vista previa: sin foto, el producto se ve con el parche que le toca por su nombre.
@@ -75,15 +71,17 @@ export function FormularioProducto({
   const [categoriaVista, setCategoriaVista] = useState<CategoriaProducto>((v.categoria as CategoriaProducto) || "suplementos");
   const dibujo = dibujoDeProducto({ nombre: nombreVista, categoria: categoriaVista });
   const granel = unidad === "gramo";
-  const porcionGramos = Number(porcion) || 0;
-  const envaseGramos = Number(envase) || 0;
-  const plural = (palabra: string) => pluralizar(palabra);
-  const datosGranel = { porcionGramos: porcionGramos || 1, porcionNombre: nombrePorcion || "porción", envaseGramos: envaseGramos || null };
-  // El mínimo de fábrica (3) tiene sentido en piezas; a granel se propone el equivalente a 10 porciones.
+  // Si no se toca, se conserva el tamaño que ya tenía el bote (puede no ser un número exacto de scoops).
+  const envaseGramos = rinde !== "" && rinde === rindeGuardado ? Number(v.envaseGramos) : (Number(rinde) || 0) * porcionGramos;
+  const porciones = pluralizar(nombrePorcion);
+  const boteCompleto = (Number(rinde) || 0) * (Number(precio) || 0);
+  const datosGranel = { porcionGramos, porcionNombre: nombrePorcion || "porción", envaseGramos: envaseGramos || null };
+  // El mínimo en piezas no sirve en scoops (3 piezas no son 3 scoops): al cambiar de forma se
+  // propone otro, o se regresa al que tenía si se vuelve a la forma original.
   function cambiarForma(nueva: UnidadProducto) {
+    if (nueva === unidad) return;
     setUnidad(nueva);
-    if (!producto && nueva === "gramo" && minimo === "3") setMinimo(String((Number(porcion) || 30) * 10));
-    if (!producto && nueva === "pieza" && minimo === String((Number(porcion) || 30) * 10)) setMinimo("3");
+    setMinimo(producto && nueva === producto.unidad ? String(producto.stockMinimo) : nueva === "gramo" ? String(porcionGramos * 10) : "3");
   }
 
   return (
@@ -182,7 +180,7 @@ export function FormularioProducto({
                 <SelectorSegmentado nombre="unidad" opciones={FORMAS} valor={unidad} alCambiar={(u) => cambiarForma(u as UnidadProducto)} />
                 <p className="mensaje-campo">
                   {granel
-                    ? "Se vende por porción (scoop, servicio) o por gramos exactos. Tú cuentas en botes y el sistema lleva los gramos."
+                    ? "Se sirve del bote y se cobra por scoop. Si también vendes el bote cerrado, dalo de alta aparte «Por pieza»."
                     : "Botellas, barras, shakers… La existencia se cuenta en piezas."}
                 </p>
               </>
@@ -191,7 +189,9 @@ export function FormularioProducto({
           </fieldset>
 
           {granel && (
-            <div className="mt-5 grid gap-5 sm:grid-cols-3">
+            <div className="mt-5 grid gap-5 sm:grid-cols-2">
+              <input type="hidden" name="porcionGramos" value={porcionGramos} />
+              <input type="hidden" name="envaseGramos" value={envaseGramos || ""} />
               <div>
                 <Etiqueta para="porcionNombre">Se le dice</Etiqueta>
                 <input
@@ -208,53 +208,19 @@ export function FormularioProducto({
                 <Ayuda para="porcionNombre">Scoop, servicio, medida…</Ayuda>
               </div>
               <div>
-                <Etiqueta para="porcionGramos">Gramos por {nombrePorcion}</Etiqueta>
-                {vendido ? (
-                  <input id="porcionGramos" name="porcionGramos" readOnly value={porcion} className="campo tabular-nums text-gris" />
-                ) : (
-                  <CampoNumero
-                    id="porcionGramos"
-                    nombre="porcionGramos"
-                    min={1}
-                    max={1000}
-                    requerido
-                    unidad="g"
-                    valor={porcion}
-                    alCambiar={setPorcion}
-                    atributos={{ "data-que": "La porción", "data-falta": "¿Cuántos gramos lleva?" }}
-                  />
-                )}
-                <Ayuda para="porcionGramos">Un scoop de proteína ≈ 30 g; de creatina ≈ 5 g.</Ayuda>
-              </div>
-              <div>
-                <Etiqueta para="envaseGramos">Gramos por bote</Etiqueta>
+                <Etiqueta para="porcionesPorBote">¿Cuántos {porciones} salen de un bote?</Etiqueta>
                 <CampoNumero
-                  id="envaseGramos"
-                  nombre="envaseGramos"
+                  id="porcionesPorBote"
+                  nombre="porcionesPorBote"
                   min={1}
-                  max={50000}
+                  max={Math.floor(50000 / porcionGramos)}
                   requerido
-                  unidad="g"
-                  valor={envase}
-                  alCambiar={setEnvase}
-                  atributos={{ "data-que": "El contenido del bote", "data-falta": "¿Cuántos gramos trae el bote? Viene en la etiqueta." }}
+                  unidad={porciones}
+                  valor={rinde}
+                  alCambiar={setRinde}
+                  atributos={{ "data-que": "Lo que rinde el bote", "data-falta": `Escribe cuántos ${porciones} salen de un bote.` }}
                 />
-                <div className="mt-1.5 flex flex-wrap gap-1.5" aria-label="Tamaños comunes">
-                  {TAMANOS.map((t) => (
-                    <button
-                      key={t.texto}
-                      type="button"
-                      onClick={() => setEnvase(String(t.gramos))}
-                      aria-pressed={envaseGramos === t.gramos}
-                      className={`rounded-full border px-2.5 py-0.5 text-[0.76rem] font-semibold ${envaseGramos === t.gramos ? "border-tinta bg-tinta text-[#f2efe8]" : "border-linea-fuerte text-gris hover:text-tinta"}`}
-                    >
-                      {t.texto}
-                    </button>
-                  ))}
-                </div>
-                <Ayuda para="envaseGramos">
-                  {envaseGramos ? `Rinde ≈ ${Math.floor(envaseGramos / (porcionGramos || 1))} ${plural(nombrePorcion)}.` : "Viene en la etiqueta; o toca un tamaño común."}
-                </Ayuda>
+                <Ayuda para="porcionesPorBote">Viene en la etiqueta como «porciones por envase».</Ayuda>
               </div>
             </div>
           )}
@@ -270,10 +236,15 @@ export function FormularioProducto({
                 nombre="precioVenta"
                 requerido
                 valorInicial={v.precioVenta}
+                alCambiar={setPrecio}
                 atributos={{ "data-regla": "precio", "data-que": "El precio de venta", "data-falta": "Escribe el precio de venta." }}
               />
               <Ayuda para="precioVenta">
-                {granel ? "También se puede vender por gramos exactos; se cobra en proporción." : "Lo que paga el cliente por pieza."}
+                {granel
+                  ? boteCompleto > 0
+                    ? `Con un bote completo (${rinde} ${pluralizar(nombrePorcion, Number(rinde))}) cobras ${formatearDinero(boteCompleto)}.`
+                    : `Lo que paga el cliente por cada ${nombrePorcion}.`
+                  : "Lo que paga el cliente por pieza."}
               </Ayuda>
             </div>
             <div>

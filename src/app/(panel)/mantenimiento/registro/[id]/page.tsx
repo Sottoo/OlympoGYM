@@ -105,7 +105,7 @@ export default async function PaginaRegistro({ params, searchParams }: { params:
                   {m.abonos.map((a) => (
                     <tr key={a.id}>
                       <td className="whitespace-nowrap tabular-nums text-tinta-suave">
-                        <Link href={`/ventas?fecha=${a.fecha}`} className="enlace" title="Ver el corte de ese día">{formatearFecha(a.fecha)}</Link>
+                        <Link href={`/ventas?fecha=${a.fecha}#titulo-corte`} className="enlace" title="Ver el corte de ese día">{formatearFecha(a.fecha)}</Link>
                       </td>
                       <td className="whitespace-nowrap">{nombreDelMetodo(a.metodo)}</td>
                       <td className="text-sm text-gris">{a.nota ?? ""}</td>

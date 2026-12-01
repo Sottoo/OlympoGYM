@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { useActionState, useEffect, useState, useTransition } from "react";
 import type { ProductoDeCatalogo } from "@/domain/entities/CatalogoInicial";
-import { CATEGORIAS_PRODUCTO, type CategoriaProducto } from "@/domain/entities/Producto";
-import { claveDeNombre } from "@/domain/shared/texto";
+import { CATEGORIAS_PRODUCTO, type CategoriaProducto, porcionesPorBote } from "@/domain/entities/Producto";
+import { claveDeNombre, pluralizar } from "@/domain/shared/texto";
 import { estadoInicial } from "@/presentation/acciones/estadoFormulario";
 import { BotonEnviar } from "@/presentation/components/BotonEnviar";
 import { CampoDinero } from "@/presentation/components/formulario/campos";
@@ -96,7 +96,7 @@ export function AltaDesdeCatalogo({ catalogo, registrados }: { catalogo: Product
                 const e = elegidos[p.clave];
                 const granel = p.unidad === "gramo";
                 const detalle = granel
-                  ? `A granel · ${p.porcionNombre} de ${p.porcionGramos} g · bote de ${p.envaseGramos?.toLocaleString("es-MX")} g`
+                  ? `Por ${p.porcionNombre} · un bote rinde ${porcionesPorBote({ porcionGramos: p.porcionGramos ?? null, envaseGramos: p.envaseGramos ?? null })} ${pluralizar(p.porcionNombre ?? "porción")}`
                   : (p.nota ?? "Por pieza");
                 if (registro) {
                   const aviso = reactivados[registro.id];

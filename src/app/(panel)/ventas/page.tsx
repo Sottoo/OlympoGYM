@@ -10,8 +10,10 @@ import { Encabezado } from "@/presentation/components/Encabezado";
 import { Icono } from "@/presentation/components/Icono";
 import { Indicadores } from "@/presentation/components/Indicadores";
 import { compararCon } from "@/presentation/components/Marcador";
+import { SaltoDeDia } from "@/presentation/components/SaltoDeDia";
 import { diaDeLaSemana, fechaLocal, formatearDinero, formatearFechaLarga, formatearHora, horaLocal } from "@/shared/formato";
 import { describirPartida } from "@/domain/entities/Venta";
+import { BajarAlCorte } from "./BajarAlCorte";
 import { PuntoDeVenta } from "./PuntoDeVenta";
 
 import { FondoDelDia } from "@/presentation/components/caja/FondoDelDia";
@@ -109,27 +111,34 @@ export default async function PaginaVentas({ searchParams }: { searchParams: Pro
         />
       )}
 
-      <section aria-labelledby="titulo-corte" className="grid gap-4 border-t-[1.5px] border-dashed border-linea pt-7">
+      {/* Alto mínimo: un día con pocos cobros no acorta la página ni mueve el corte de lugar al cambiar de día. */}
+      <section aria-labelledby="titulo-corte" className="grid min-h-[calc(100vh-3rem)] content-start gap-4 border-t-[1.5px] border-dashed border-linea pt-7">
+        <BajarAlCorte />
         <div className="cabecera-seccion">
           <div>
-            <h2 id="titulo-corte" className="subtitulo">Corte del día</h2>
+            <h2 id="titulo-corte" className="subtitulo scroll-mt-8">Corte del día</h2>
             <p className="first-letter:uppercase">
               {esHoy ? "Hoy, " : ""}
               {diaDeLaSemana(dia)} {formatearFechaLarga(dia)}
             </p>
           </div>
           {veOtrosDias && (
-          <nav aria-label="Cambiar de día" className="flex items-center gap-1.5">
-            <Link href={`/ventas?fecha=${sumarDias(dia, -1)}`} className="boton-secundario boton-chico" aria-label="Día anterior">
+          // scroll={false}: el corte está hasta abajo y al cambiar de día no debe subir a la venta.
+          // Las flechas van al final para que no se muevan de lugar cuando aparece «Hoy».
+          <nav aria-label="Cambiar de día" className="flex flex-wrap items-center gap-1.5">
+            {!esHoy && <Link href="/ventas" scroll={false} className="boton-secundario boton-chico">Hoy</Link>}
+            <SaltoDeDia dia={dia} hoy={hoy} ruta="/ventas" parametro="fecha" conservarPosicion />
+            <Link href={`/ventas?fecha=${sumarDias(dia, -1)}`} scroll={false} className="boton-secundario boton-chico" aria-label="Día anterior">
               <Icono nombre="atras" className="size-4" />
             </Link>
-            {!esHoy && (
-              <>
-                <Link href={`/ventas?fecha=${sumarDias(dia, 1)}`} className="boton-secundario boton-chico" aria-label="Día siguiente">
-                  <Icono nombre="adelante" className="size-4" />
-                </Link>
-                <Link href="/ventas" className="boton-secundario boton-chico">Hoy</Link>
-              </>
+            {esHoy ? (
+              <button type="button" disabled className="boton-secundario boton-chico" aria-label="Día siguiente">
+                <Icono nombre="adelante" className="size-4" />
+              </button>
+            ) : (
+              <Link href={`/ventas?fecha=${sumarDias(dia, 1)}`} scroll={false} className="boton-secundario boton-chico" aria-label="Día siguiente">
+                <Icono nombre="adelante" className="size-4" />
+              </Link>
             )}
           </nav>
           )}

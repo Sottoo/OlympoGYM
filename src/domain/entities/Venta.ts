@@ -1,8 +1,7 @@
 import { ErrorDeDominio } from "../shared/ErrorDeDominio";
 import type { FechaISO } from "../shared/fechas";
 import { METODOS_PAGO, type MetodoPago } from "./Pago";
-import { pluralizar } from "../shared/texto";
-import type { UnidadProducto } from "./Producto";
+import { enPorciones, type UnidadProducto } from "./Producto";
 
 export interface PartidaVenta {
   productoId: string;
@@ -57,14 +56,8 @@ export function validarNuevaVenta(datos: DatosNuevaVenta): DatosNuevaVenta {
 export const totalDePartidas = (partidas: Pick<PartidaVenta, "cantidad" | "precioUnitario">[]) =>
   partidas.reduce((total, p) => total + Math.round(p.cantidad * p.precioUnitario * 100) / 100, 0);
 
-/** "3 × Agua 1 L" o, a granel, "2 scoops (60 g) de Proteína whey". */
+/** "3 × Agua 1 L" o, a granel, "2 scoops de Proteína whey". */
 export function describirPartida(p: Pick<PartidaVenta, "cantidad" | "productoNombre" | "unidad" | "porcionGramos" | "porcionNombre">): string {
   if (p.unidad !== "gramo" || !p.porcionGramos) return `${p.cantidad} × ${p.productoNombre}`;
-  const porciones = p.cantidad / p.porcionGramos;
-  const nombre = p.porcionNombre ?? "porción";
-  if (Number.isInteger(porciones)) {
-    const plural = pluralizar(nombre, porciones);
-    return `${porciones} ${plural} (${p.cantidad} g) de ${p.productoNombre}`;
-  }
-  return `${p.cantidad} g de ${p.productoNombre}`;
+  return `${enPorciones(p, p.cantidad)} de ${p.productoNombre}`;
 }

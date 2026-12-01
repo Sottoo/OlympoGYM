@@ -3,7 +3,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { TIPOS_MOVIMIENTO } from "@/domain/entities/MovimientoInventario";
-import { CATEGORIAS_PRODUCTO, cantidadCorta, esGranel, existenciaGranel } from "@/domain/entities/Producto";
+import { CATEGORIAS_PRODUCTO, cantidadCorta, esGranel, existenciaGranel, porcionesPorBote } from "@/domain/entities/Producto";
+import { pluralizar } from "@/domain/shared/texto";
 import { NoEncontrado } from "@/domain/shared/ErrorDeDominio";
 import { casosDeUso } from "@/infrastructure/contenedor";
 import { Panel, PanelTabla } from "@/presentation/components/Panel";
@@ -102,7 +103,7 @@ export default async function PaginaProducto({ params, searchParams }: Props) {
           {
             etiqueta: granel ? `Precio por ${p.porcionNombre ?? "porción"}` : "Precio de venta", icono: "ventas" as const,
             valor: formatearDinero(p.precioVenta),
-            detalle: granel ? `${p.porcionGramos} g por ${p.porcionNombre ?? "porción"}` : "Lo que paga el cliente por pieza",
+            detalle: granel ? (porcionesPorBote(p) ? `Un bote rinde ${porcionesPorBote(p)} ${pluralizar(p.porcionNombre ?? "porción", porcionesPorBote(p)!)}` : "Falta decir cuánto rinde un bote") : "Lo que paga el cliente por pieza",
           },
           ...(gestiona ? [{
             etiqueta: "Margen", icono: "metricas" as const,
@@ -148,9 +149,6 @@ export default async function PaginaProducto({ params, searchParams }: Props) {
                       <td className={`numero font-semibold ${m.cantidad > 0 ? "text-verde" : "text-tinta"}`}>
                         {m.cantidad > 0 ? "+" : "−"}
                         {cantidadCorta(p, m.cantidad)}
-                        {granel && !cantidadCorta(p, m.cantidad).endsWith(" g") && (
-                          <span className="block text-[0.76rem] font-normal text-gris">{Math.abs(m.cantidad).toLocaleString("es-MX")} g</span>
-                        )}
                       </td>
                       <td className="text-sm text-gris">
                         {m.tipo === "venta" && m.precioUnitario !== null

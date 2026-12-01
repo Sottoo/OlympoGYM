@@ -1,5 +1,5 @@
 import { Panel } from "@/presentation/components/Panel";
-import { SaltoDeDia } from "./SaltoDeDia";
+import { SaltoDeDia } from "@/presentation/components/SaltoDeDia";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { numeroDeSocio } from "@/domain/entities/Socio";
@@ -71,7 +71,7 @@ export default async function PaginaAsistencias({ searchParams }: { searchParams
             <Link href="/asistencias" className="boton-secundario boton-chico">Ir a hoy</Link>
           </>
         )}
-        <SaltoDeDia dia={dia} hoy={hoyFecha} />
+        <SaltoDeDia dia={dia} hoy={hoyFecha} ruta="/asistencias" parametro="dia" />
       </nav>
 
       <Marcador

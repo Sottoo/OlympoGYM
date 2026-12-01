@@ -1,7 +1,8 @@
 "use client";
 
 import { useActionState, useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { CATEGORIAS_PRODUCTO, type CategoriaProducto, existenciaGranel, type UnidadProducto } from "@/domain/entities/Producto";
+import { CATEGORIAS_PRODUCTO, type CategoriaProducto, existenciaGranel, porcionesPorBote, type UnidadProducto } from "@/domain/entities/Producto";
+import { pluralizar } from "@/domain/shared/texto";
 import { LIMITES } from "@/domain/shared/reglas";
 import { estadoInicial } from "@/presentation/acciones/estadoFormulario";
 import { BotonEnviar } from "@/presentation/components/BotonEnviar";
@@ -39,12 +40,14 @@ interface Nuevo {
   cantidad: number;
 }
 
-/** En qué se captura lo que llegó: piezas, botes (a granel con envase) o gramos. */
-const capturaEn = (p: ProductoParaRecibir): "piezas" | "botes" | "gramos" =>
-  p.unidad !== "gramo" ? "piezas" : p.envaseGramos ? "botes" : "gramos";
-/** Lo capturado, en la unidad de la existencia (piezas o gramos). */
-const aUnidades = (p: ProductoParaRecibir, n: number) => (capturaEn(p) === "botes" ? n * p.envaseGramos! : n);
-const pasoCaptura = (p: ProductoParaRecibir) => (capturaEn(p) === "gramos" ? (p.porcionGramos ?? 1) : 1);
+/** En qué se captura lo que llegó: piezas, botes o, si no se sabe cuánto rinde el bote, porciones. */
+const capturaEn = (p: ProductoParaRecibir): "piezas" | "botes" | "porciones" =>
+  p.unidad !== "gramo" ? "piezas" : p.envaseGramos ? "botes" : "porciones";
+/** Cómo se lee esa medida: "pieza", "bote", "scoop"… */
+const medida = (p: ProductoParaRecibir, n = 2) =>
+  pluralizar(capturaEn(p) === "piezas" ? "pieza" : capturaEn(p) === "botes" ? "bote" : (p.porcionNombre ?? "porción"), n);
+/** Lo capturado, en la unidad de la existencia. */
+const aUnidades = (p: ProductoParaRecibir, n: number) => (p.unidad === "gramo" ? n * (p.envaseGramos || p.porcionGramos || 1) : n);
 const existencia = (p: ProductoParaRecibir, n = p.stock) =>
   p.unidad === "gramo" ? existenciaGranel(p, n).principal : `${n} ${n === 1 ? "pieza" : "piezas"}`;
 
@@ -106,7 +109,7 @@ export function RecepcionDeMercancia({
   useLectorDeCodigos((codigo) => {
     const p = productos.find((x) => x.codigo !== null && x.codigo.toLowerCase() === codigo.toLowerCase());
     if (p) {
-      fijar(p.id, (cantidades[p.id] ?? 0) + pasoCaptura(p));
+      fijar(p.id, (cantidades[p.id] ?? 0) + 1);
       setResaltado(p.id);
       setAviso(null);
       filas.current.get(p.id)?.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -128,7 +131,7 @@ export function RecepcionDeMercancia({
       const r = await accionReactivarProducto(d.id);
       setApagado(null);
       if (!r.ok) return setAviso(r.mensaje);
-      fijar(d.id, (cantidades[d.id] ?? 0) + pasoCaptura(d));
+      fijar(d.id, (cantidades[d.id] ?? 0) + 1);
       setResaltado(d.id);
       setAviso(`${d.nombre} se reactivó y ya lleva +1. Sigue escaneando.`);
     });
@@ -284,16 +287,16 @@ export function RecepcionDeMercancia({
                             → quedarán {existencia(p, p.stock + aUnidades(p, n))}
                           </span>
                         )}
-                        {en === "botes" && ` · bote de ${p.envaseGramos!.toLocaleString("es-MX")} g`}
+                        {en === "botes" && porcionesPorBote(p) !== null && ` · un bote rinde ${porcionesPorBote(p)} ${pluralizar(p.porcionNombre ?? "porción", porcionesPorBote(p)!)}`}
                       </p>
                     </div>
                     <Contador
                       id={`llego-${p.id}`}
                       valor={n}
                       alCambiar={(v) => fijar(p.id, v)}
-                      paso={pasoCaptura(p)}
-                      unidad={en}
-                      etiqueta={`Cuántos ${en} de ${p.nombre} llegaron`}
+                      paso={1}
+                      unidad={medida(p)}
+                      etiqueta={`Cuántos ${medida(p)} de ${p.nombre} llegaron`}
                     />
                   </li>
                 );
@@ -326,7 +329,7 @@ export function RecepcionDeMercancia({
                 <li key={producto.id} className="flex justify-between gap-3">
                   <span className="min-w-0 truncate">{producto.nombre}</span>
                   <span className="shrink-0 font-semibold tabular-nums">
-                    +{n} {capturaEn(producto) === "gramos" ? "g" : capturaEn(producto) === "botes" ? (n === 1 ? "bote" : "botes") : ""}
+                    +{n} {capturaEn(producto) === "piezas" ? "" : medida(producto, n)}
                   </span>
                 </li>
               ))}

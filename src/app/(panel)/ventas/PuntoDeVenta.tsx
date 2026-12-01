@@ -45,12 +45,12 @@ const paso = (p: ProductoVendible) => (esGranel(p) ? p.porcionGramos! : 1);
 const importe = (p: ProductoVendible, cantidad: number) => importeDe({ unidad: p.unidad, precioVenta: p.precio, porcionGramos: p.porcionGramos }, cantidad);
 const pluralDe = (palabra: string, n: number) => pluralizar(palabra, n);
 
-/** "2 scoops · 60 g" o "3 piezas". */
+/** "2 scoops" o "3 piezas". */
 function describir(p: ProductoVendible, cantidad: number) {
   if (!esGranel(p)) return `${cantidad} ${cantidad === 1 ? "pieza" : "piezas"}`;
-  const porciones = cantidad / p.porcionGramos!;
+  const porciones = Math.round((cantidad / p.porcionGramos!) * 10) / 10;
   const nombre = p.porcionNombre ?? "porción";
-  return Number.isInteger(porciones) ? `${porciones} ${pluralDe(nombre, porciones)} · ${cantidad} g` : `${cantidad} g`;
+  return `${porciones} ${pluralDe(nombre, porciones)}`;
 }
 
 /**
@@ -368,23 +368,6 @@ export function PuntoDeVenta({
                     </div>
                     <span className="w-16 text-right font-semibold tabular-nums">{formatearDinero(importe(producto, cantidad))}</span>
                   </div>
-                  {esGranel(producto) && (
-                    <label className="flex items-center gap-2 text-[0.8rem] text-gris" data-lector-propio>
-                      O por gramos exactos:
-                      <input
-                        type="number"
-                        min={1}
-                        max={producto.stock}
-                        step={1}
-                        value={cantidad}
-                        onChange={(e) => fijarCantidad(producto.id, Number(e.target.value))}
-                        className="campo w-24 px-2 py-1 text-[0.85rem] tabular-nums"
-                        aria-label={`Gramos de ${producto.nombre}`}
-                        data-propio
-                      />
-                      g
-                    </label>
-                  )}
                 </li>
               );
             })}

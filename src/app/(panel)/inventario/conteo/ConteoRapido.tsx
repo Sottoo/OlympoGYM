@@ -3,7 +3,6 @@
 import { useActionState, useEffect, useState } from "react";
 import { CATEGORIAS_PRODUCTO, type CategoriaProducto, type UnidadProducto } from "@/domain/entities/Producto";
 import { LIMITES } from "@/domain/shared/reglas";
-import { pluralizar } from "@/domain/shared/texto";
 import { estadoInicial } from "@/presentation/acciones/estadoFormulario";
 import { BotonEnviar } from "@/presentation/components/BotonEnviar";
 import { CantidadGranel, type DatosGranel, enPalabras } from "@/presentation/components/formulario/CantidadGranel";
@@ -21,20 +20,14 @@ export interface ProductoParaContar {
   foto: string | null;
   stock: number;
   unidad: UnidadProducto;
-  /** Precio de una pieza o de un gramo, para valuar diferencias. */
+  /** Precio de una unidad de existencia, para valuar diferencias. */
   precioUnidad: number;
   granel: DatosGranel | null;
 }
 
-/** Diferencia a granel en palabras cortas: "1.5 botes", "≈ 3 scoops" o "12 g". */
+/** Diferencia a granel en palabras cortas: "1 bote + 15 scoops" o "3 scoops". */
 function diferenciaGranel(g: DatosGranel, gramos: number) {
-  if (g.envaseGramos && gramos >= g.envaseGramos * 0.1) {
-    const b = Math.round((gramos / g.envaseGramos) * 10) / 10;
-    return `${b.toLocaleString("es-MX")} ${b === 1 ? "bote" : "botes"}`;
-  }
-  const porciones = Math.floor(gramos / g.porcionGramos);
-  if (porciones >= 1) return `≈ ${porciones} ${pluralizar(g.porcionNombre, porciones)}`;
-  return `${gramos.toLocaleString("es-MX")} g`;
+  return gramos < g.porcionGramos ? `menos de 1 ${g.porcionNombre}` : enPalabras(g, gramos);
 }
 
 /**
@@ -44,7 +37,7 @@ function diferenciaGranel(g: DatosGranel, gramos: number) {
  */
 export function ConteoRapido({ productos }: { productos: ProductoParaContar[] }) {
   const [estado, accion] = useActionState(accionContarInventario, estadoInicial);
-  // Lo contado, ya en piezas o gramos (lo que no está aquí no se contó).
+  // Lo contado, ya en la unidad de la existencia (lo que no está aquí no se contó).
   const [contados, setContados] = useState<Record<string, number>>({});
   const [vuelta, setVuelta] = useState(0);
 

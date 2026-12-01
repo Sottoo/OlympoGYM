@@ -18,7 +18,7 @@ export default async function PaginaConteo() {
       <Encabezado
         titulo="Conteo de inventario"
         volver={{ href: "/inventario", texto: "Inventario" }}
-        descripcion="Recorre el anaquel y escribe cuánto hay de cada producto. A granel puedes contarlo en botes (un bote a la mitad es 0.5) o en gramos. Las diferencias se ajustan todas juntas."
+        descripcion="Recorre el anaquel y escribe cuánto hay de cada producto. Lo que se vende por scoop cuéntalo en botes (un bote a la mitad es 0.5) o en scoops. Las diferencias se ajustan todas juntas."
       />
       {productos.length === 0 ? (
         <Vacio>No hay productos activos que contar.</Vacio>

@@ -89,7 +89,7 @@ export default async function PaginaInventario({ searchParams }: { searchParams:
             barras: piezasPorCategoria.length > 1
               ? { valores: piezasPorCategoria.map((c) => c.piezas), resaltar: 0, titulo: piezasPorCategoria.map((c) => `${CATEGORIAS_PRODUCTO[c.categoria]}: ${c.piezas}`).join(" · ") }
               : undefined,
-            detalle: piezasPorCategoria.length > 0 ? `Más en ${CATEGORIAS_PRODUCTO[piezasPorCategoria[0].categoria].toLowerCase()} · sin contar granel` : "Sin contar lo que se vende a granel",
+            detalle: piezasPorCategoria.length > 0 ? `Más en ${CATEGORIAS_PRODUCTO[piezasPorCategoria[0].categoria].toLowerCase()} · sin contar lo que va por scoop` : "Sin contar lo que se vende por scoop",
           },
           {
             etiqueta: "Valor del inventario", icono: "ventas", valor: formatearDinero(valorInventario),

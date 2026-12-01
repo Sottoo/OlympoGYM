@@ -47,13 +47,13 @@ const TEXTOS: Record<Tipo, { pieza: string; granel: string; ayuda: string; nota:
     placeholder: "Ej. conteo mensual",
     boton: "Ajustar existencia",
     pista: "Lo que hay físicamente, aunque sea 0.",
-    pistaGranel: "Un bote a la mitad es 0.5; si lo pesas, cámbialo a gramos (sin el envase).",
+    pistaGranel: "Un bote a la mitad es 0.5; también puedes contarlo en scoops.",
   },
 };
 
 /**
  * Entrada, merma o ajuste de un producto. A granel la cantidad se dice en
- * botes, porciones o gramos (lo que sea más cómodo) y se guarda en gramos.
+ * botes o en porciones (lo que sea más cómodo).
  */
 export function FormularioMovimiento({ productoId, stockActual, granel }: { productoId: string; stockActual: number; granel?: DatosGranel }) {
   const [estado, accion] = useActionState(accionRegistrarMovimiento, estadoInicial);
@@ -121,7 +121,7 @@ export function FormularioMovimiento({ productoId, stockActual, granel }: { prod
               pista={t.pistaGranel}
               validar={(g) =>
                 tipo === "merma" && g > stockActual
-                  ? `No alcanza: solo hay ${enPalabras(granel, stockActual)} (${stockActual.toLocaleString("es-MX")} g).`
+                  ? `No alcanza: solo hay ${enPalabras(granel, stockActual)}.`
                   : null
               }
             />

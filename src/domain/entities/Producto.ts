@@ -16,9 +16,10 @@ export const CATEGORIAS_PRODUCTO: Record<CategoriaProducto, string> = {
 /**
  * Cómo se vende y se cuenta un producto:
  *  · pieza: botellas, barras, shakers… (existencia en piezas).
- *  · gramo: a granel, como la proteína o la creatina que se sirven por scoop.
- *    La existencia se lleva en gramos; se vende por porción (p. ej. un scoop
- *    de 30 g) o por gramos exactos, y la mercancía entra por botes.
+ *  · gramo: por scoop (o servicio), como la proteína o la creatina. Se vende por
+ *    porción y la mercancía entra por botes; en pantalla solo se habla de
+ *    scoops y botes. Los gramos son la medida interna de la existencia: lo que
+ *    importa es cuántas porciones salen de un bote (envaseGramos ÷ porcionGramos).
  */
 export type UnidadProducto = "pieza" | "gramo";
 
@@ -82,11 +83,11 @@ export function validarProducto(datos: DatosProducto): DatosProducto {
     throw new ErrorDeDominio("El nombre de la porción lleva solo letras (por ejemplo, scoop o servicio).", "porcionNombre");
   }
   if (datos.envaseGramos !== null) {
-    const errorEnvase = revisarEntero(datos.envaseGramos, { min: 1, max: 50_000, que: "El contenido del envase" });
-    if (errorEnvase) throw new ErrorDeDominio(errorEnvase, "envaseGramos");
+    const errorEnvase = revisarEntero(datos.envaseGramos, { min: 1, max: 50_000, que: "Lo que rinde el bote" });
+    if (errorEnvase) throw new ErrorDeDominio(errorEnvase, "porcionesPorBote");
   }
   if (base.costo !== null && datos.envaseGramos === null) {
-    throw new ErrorDeDominio("Para usar el costo, indica cuántos gramos trae cada envase.", "envaseGramos");
+    throw new ErrorDeDominio(`Para usar el costo, indica cuántos ${pluralizar(porcionNombre)} salen de un bote.`, "porcionesPorBote");
   }
   return { ...base, unidad: "gramo", porcionGramos: Number(datos.porcionGramos), porcionNombre, envaseGramos: datos.envaseGramos };
 }
@@ -118,52 +119,53 @@ export function importeDe(p: Pick<Producto, "unidad" | "precioVenta" | "porcionG
 const miles = (n: number) => Math.round(n).toLocaleString("es-MX");
 const enPlural = (palabra: string, n: number) => pluralizar(palabra, n);
 
-/** "12 piezas" o, a granel, "1,840 g". */
-export function describirCantidad(p: Pick<Producto, "unidad">, cantidad: number): string {
-  return esGranel(p) ? `${miles(cantidad)} g` : `${miles(cantidad)} ${cantidad === 1 ? "pieza" : "piezas"}`;
+type DeGranel = Pick<Producto, "porcionGramos" | "porcionNombre" | "envaseGramos">;
+
+/** Lo que pesa una porción cuando no se sabe. Solo es la medida interna: no se muestra. */
+export const PORCION_INTERNA = 30;
+
+const enBotes = (n: number) => `${miles(n)} ${n === 1 ? "bote" : "botes"}`;
+
+/** "15 scoops". Si quedó una fracción (ventas de antes por gramos), "≈ 1.5 scoops". */
+export function enPorciones(p: Pick<DeGranel, "porcionGramos" | "porcionNombre">, gramos: number): string {
+  const n = Math.round((gramos / (p.porcionGramos || 1)) * 10) / 10;
+  const exacta = gramos % (p.porcionGramos || 1) === 0;
+  return `${exacta ? "" : "≈ "}${n.toLocaleString("es-MX")} ${enPlural(p.porcionNombre ?? "porción", n)}`;
+}
+
+/** Cuántas porciones enteras salen de un bote (null si no se sabe). */
+export function porcionesPorBote(p: Pick<DeGranel, "porcionGramos" | "envaseGramos">): number | null {
+  return p.envaseGramos && p.porcionGramos ? Math.floor(p.envaseGramos / p.porcionGramos) : null;
+}
+
+/** "12 piezas" o "15 scoops". */
+export function describirCantidad(p: Pick<Producto, "unidad" | "porcionGramos" | "porcionNombre">, cantidad: number): string {
+  return esGranel(p) ? enPorciones(p, cantidad) : `${miles(cantidad)} ${cantidad === 1 ? "pieza" : "piezas"}`;
 }
 
 /**
- * A granel, la existencia como se cuenta en el anaquel: "2 botes" (o "60 scoops"
- * si no tiene bote) y, aparte, el detalle en gramos.
+ * La existencia como se cuenta en el anaquel: "2 botes + 15 scoops" (o "15 scoops"
+ * si no llega a un bote) y, aparte, el total en porciones.
  */
-export function existenciaGranel(p: Pick<Producto, "porcionGramos" | "porcionNombre" | "envaseGramos">, gramos: number): { principal: string; detalle: string } {
-  const porciones = Math.floor(gramos / (p.porcionGramos || 1));
-  const enPorciones = `${miles(porciones)} ${enPlural(p.porcionNombre ?? "porción", porciones)}`;
-  if (p.envaseGramos && gramos >= p.envaseGramos) {
-    const botes = gramos / p.envaseGramos;
-    const r = botes >= 10 ? Math.round(botes) : Math.round(botes * 10) / 10;
-    return { principal: `${r.toLocaleString("es-MX")} ${r === 1 ? "bote" : "botes"}`, detalle: `${miles(gramos)} g · ≈ ${enPorciones}` };
-  }
-  // Menos de un bote: se cuenta mejor en porciones ("10 scoops" en vez de "0.1 botes").
-  if (p.envaseGramos && gramos > 0) {
-    const botes = Math.round((gramos / p.envaseGramos) * 10) / 10;
-    return { principal: enPorciones, detalle: `${miles(gramos)} g${botes > 0 ? ` · ${botes.toLocaleString("es-MX")} botes` : ""}` };
-  }
-  if (p.envaseGramos) return { principal: "0 botes", detalle: "0 g" };
-  return { principal: enPorciones, detalle: `${miles(gramos)} g` };
+export function existenciaGranel(p: DeGranel, gramos: number): { principal: string; detalle: string } {
+  const porcion = p.porcionGramos || 1;
+  const contar = (g: number) => enPorciones(p, Math.floor(g / porcion) * porcion);
+  const botes = p.envaseGramos ? Math.floor(gramos / p.envaseGramos) : 0;
+  const total = contar(gramos);
+  if (botes === 0) return { principal: total, detalle: p.envaseGramos && gramos > 0 ? "Menos de un bote" : "" };
+  const sueltos = Math.floor((gramos - botes * p.envaseGramos!) / porcion);
+  return {
+    principal: sueltos > 0 ? `${enBotes(botes)} + ${contar(sueltos * porcion)}` : enBotes(botes),
+    detalle: `${total} en total`,
+  };
 }
 
-/** Un movimiento a granel en la medida más natural: "2 botes", "1 scoop" o "45 g". */
+/** Un movimiento en la medida más natural: "2 botes" o "1 scoop". */
 export function cantidadCorta(p: Pick<Producto, "unidad" | "porcionGramos" | "porcionNombre" | "envaseGramos">, cantidad: number): string {
   const n = Math.abs(cantidad);
   if (!esGranel(p)) return miles(n);
-  if (p.envaseGramos && n % p.envaseGramos === 0) return `${miles(n / p.envaseGramos)} ${n === p.envaseGramos ? "bote" : "botes"}`;
-  if (p.envaseGramos && n >= p.envaseGramos / 2 && (n * 2) % p.envaseGramos === 0) return `${(n / p.envaseGramos).toLocaleString("es-MX")} botes`;
-  if (p.porcionGramos && n % p.porcionGramos === 0) return `${miles(n / p.porcionGramos)} ${enPlural(p.porcionNombre ?? "porción", n / p.porcionGramos)}`;
-  return `${miles(n)} g`;
-}
-
-/** A granel, cuántas porciones y envases equivalen: "≈ 61 scoops · 2 botes". */
-export function equivalencias(p: Pick<Producto, "unidad" | "porcionGramos" | "porcionNombre" | "envaseGramos">, gramos: number): string | null {
-  if (!esGranel(p) || !p.porcionGramos) return null;
-  const porciones = Math.floor(gramos / p.porcionGramos);
-  const partes = [`≈ ${miles(porciones)} ${enPlural(p.porcionNombre ?? "porción", porciones)}`];
-  if (p.envaseGramos) {
-    const envases = gramos / p.envaseGramos;
-    partes.push(`${envases >= 10 ? Math.round(envases) : Math.round(envases * 10) / 10} ${envases === 1 ? "bote" : "botes"}`);
-  }
-  return partes.join(" · ");
+  if (p.envaseGramos && n > 0 && n % p.envaseGramos === 0) return enBotes(n / p.envaseGramos);
+  return enPorciones(p, n);
 }
 
 export function estadoDeStock(producto: Pick<Producto, "stock" | "stockMinimo">): EstadoStock {

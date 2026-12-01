@@ -29,7 +29,7 @@ const ETIQUETA_COBERTURA: Record<number, string> = { 7: "1 semana", 14: "2 seman
 
 function cantidad(r: RenglonDeCompra) {
   if (r.pedirEn === "botes") return `${r.pedir} ${r.pedir === 1 ? "bote" : "botes"}`;
-  if (r.pedirEn === "gramos") return `${r.pedir.toLocaleString("es-MX")} g`;
+  if (r.pedirEn === "porciones") return `${r.pedir} ${pluralizar(r.producto.porcionNombre ?? "porción", r.pedir)}`;
   return `${r.pedir} ${r.pedir === 1 ? "pieza" : "piezas"}`;
 }
 
