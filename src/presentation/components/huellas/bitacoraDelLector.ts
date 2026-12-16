@@ -27,27 +27,36 @@ let tiradas = 0;
 let envio: ReturnType<typeof setTimeout> | null = null;
 let vigilando = false;
 
+/** Nunca lanza: se llama justo antes de entregar un dedo, y un error aquí lo perdería. */
 export function anotarLector(texto: string): void {
-  if (typeof window === "undefined") return;
-  if (pendientes.length >= MAXIMO_EN_ESPERA) {
-    tiradas++;
-    return;
+  try {
+    if (typeof window === "undefined") return;
+    if (pendientes.length >= MAXIMO_EN_ESPERA) {
+      tiradas++;
+      return;
+    }
+    pendientes.push({ t: Date.now(), texto: String(texto) });
+    envio ??= setTimeout(enviar, ESPERA_ENVIO_MS);
+  } catch {
+    // Solo es para diagnosticar.
   }
-  pendientes.push({ t: Date.now(), texto });
-  envio ??= setTimeout(enviar, ESPERA_ENVIO_MS);
 }
 
 /** Igual que anotarLector, pero a lo mucho una vez cada `ms` por `clave`; dice cuántas se juntaron. */
 const ultimas = new Map<string, { t: number; omitidas: number }>();
 export function anotarLectorCada(clave: string, ms: number, texto: string): void {
-  const u = ultimas.get(clave);
-  const ahora = Date.now();
-  if (u && ahora - u.t < ms) {
-    u.omitidas++;
-    return;
+  try {
+    const u = ultimas.get(clave);
+    const ahora = Date.now();
+    if (u && ahora - u.t < ms) {
+      u.omitidas++;
+      return;
+    }
+    anotarLector(u?.omitidas ? `${texto} (y ${u.omitidas} veces más desde la anterior)` : texto);
+    ultimas.set(clave, { t: ahora, omitidas: 0 });
+  } catch {
+    // Solo es para diagnosticar.
   }
-  anotarLector(u?.omitidas ? `${texto} (y ${u.omitidas} veces más desde la anterior)` : texto);
-  ultimas.set(clave, { t: ahora, omitidas: 0 });
 }
 
 function enviar() {
@@ -91,13 +100,17 @@ export function duracion(ms: number): string {
 
 /** Un aviso o error del servicio de HID en una línea corta (sin la imagen). */
 export function describir(valor: unknown): string {
-  if (valor === undefined) return "sin detalle";
-  if (valor instanceof Error) return `${valor.name}: ${valor.message}`;
   try {
+    if (valor === undefined) return "sin detalle";
+    if (valor instanceof Error) return `${valor.name}: ${valor.message}`;
     const texto = JSON.stringify(valor, (clave, v) => (clave === "samples" ? "[imagen]" : typeof v === "string" && v.length > 120 ? `${v.slice(0, 120)}…` : v));
     return texto === undefined ? String(valor) : texto.slice(0, 300);
   } catch {
-    return String(valor).slice(0, 300);
+    try {
+      return String(valor).slice(0, 300);
+    } catch {
+      return "(no se pudo describir)";
+    }
   }
 }
 
@@ -109,6 +122,14 @@ export function describir(valor: unknown): string {
 export function vigilarVentanaParaElRegistro(): void {
   if (vigilando || typeof window === "undefined") return;
   vigilando = true;
+  try {
+    vigilarVentana();
+  } catch {
+    // Solo es para diagnosticar: nunca debe impedir que la pantalla use el lector.
+  }
+}
+
+function vigilarVentana() {
   anotarLector(
     `── ventana cargada en ${location.pathname} (escritorio: ${escritorio() ? "sí" : "no, navegador"}, visible: ${document.visibilityState}, con foco: ${document.hasFocus() ? "sí" : "no"})`,
   );

@@ -282,7 +282,8 @@ function registrarPuente() {
     anotarEnRegistroDelLector(`la ventana pide ${forzar ? "reiniciar" : "abrir si no corre"} el agente de HID`);
     const r = await reiniciarAgente({ forzar });
     anotarEnRegistroDelLector(`agente de HID (${forzar ? "reiniciar" : "abrir si no corre"}): ${r.ok ? r.accion : `falló: ${r.error}`} en ${Date.now() - inicio} ms`);
-    if (!r.ok) anotarEnRegistroDelLector(`USB: ${await dispositivosDelLector()}`);
+    // Sin esperarla: la ventana reconecta en cuanto tiene la respuesta (la consulta tarda segundos).
+    if (!r.ok) void dispositivosDelLector().then((usb) => anotarEnRegistroDelLector(`USB: ${usb}`));
     return r;
   });
   // La ventana anota lo que pasa con el lector (lectorDeHuellas.ts). Va directo aquí y no al

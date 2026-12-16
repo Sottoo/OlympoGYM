@@ -25,7 +25,7 @@ export async function accionRegistrarHuella(datos: { socioId: string; dedo: Dedo
     anotarEnRegistroDelLector(`registro: huella guardada (${datos.dedo}, ${datos.toques.length} toques) en ${Date.now() - inicio} ms`);
   } catch (error) {
     const mensaje = mensajeDeError(error);
-    anotarEnRegistroDelLector(`registro: no se guardó la huella (${datos.dedo}): ${mensaje}`);
+    anotarEnRegistroDelLector(`registro: no se guardó la huella (${datos?.dedo}): ${mensaje}`);
     return { ok: false, error: mensaje };
   }
   revalidatePath(`/socios/${datos.socioId}`);

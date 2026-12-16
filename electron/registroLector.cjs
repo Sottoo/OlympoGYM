@@ -75,7 +75,11 @@ function crearRegistroDelLector(carpeta, { tamanoMaximo = TAMANO_MAXIMO } = {}) 
   }
 
   function anotar(texto) {
-    escribir([`${new Date().toISOString()} programa: ${limpiarLinea(texto)}\n`]);
+    try {
+      escribir([`${new Date().toISOString()} programa: ${limpiarLinea(texto)}\n`]);
+    } catch {
+      // Solo es para diagnosticar.
+    }
   }
 
   /** Lo que manda la ventana: { ventana: "id", lineas: [{ t: ms, texto }] } (ver bitacoraDelLector.ts). */
