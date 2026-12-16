@@ -14,6 +14,7 @@ import { Avatar } from "@/presentation/components/Avatar";
 import { Icono, type NombreIcono } from "@/presentation/components/Icono";
 import { EstadoMembresia } from "@/presentation/components/Insignia";
 import { type EstadoLector, TEXTO_ESTADO_LECTOR, useLectorDeHuellas } from "@/presentation/components/huellas/lectorDeHuellas";
+import { anotarLector } from "@/presentation/components/huellas/bitacoraDelLector";
 import { AyudaLector } from "@/presentation/components/huellas/AyudaLector";
 import { describirDiasRestantes, fechaLocal, formatearDinero, formatearFecha, formatearHora, plural } from "@/shared/formato";
 import { accionCobrarVisita, accionDeshacerEntrada, accionRegistrarEntrada } from "./acciones";
@@ -96,17 +97,25 @@ export function Mostrador({
   }, [guardando]);
 
   async function identificarHuella(imagen: string) {
-    if (identificando.current) return;
+    if (identificando.current) {
+      anotarLector("mostrador: llegó otro dedo mientras se identificaba el anterior: se ignora");
+      return;
+    }
     if (guardando) {
+      anotarLector(`mostrador: llegó un dedo mientras se guardaba una entrada: espera su turno${huellaEnEspera.current ? " (reemplaza a otro que ya esperaba)" : ""}`);
       huellaEnEspera.current = imagen;
       return;
     }
     identificando.current = true;
     setError(null);
     setConsultando(true);
+    const inicio = Date.now();
     const r = await enviar<{ socioId: string; seguro: boolean }>("/api/huellas/identificar", { imagen });
     setConsultando(false);
     identificando.current = false;
+    anotarLector(
+      `mostrador: respuesta en ${Date.now() - inicio} ms: ${r.ok ? `reconocida (${r.valor.seguro ? "segura, se registra sola" : "probable, recepción confirma"})` : `no — se muestra «${r.error}»`}`,
+    );
     if (!r.ok) return setError(r.error);
     setTexto("");
     // Segura: se registra sola como con la credencial. Probable: se abre su ficha y recepción confirma.
@@ -153,8 +162,19 @@ export function Mostrador({
     setConsultando(true);
     const r = await consultar<FichaDeEntrada>(`/api/mostrador/ficha/${encodeURIComponent(socioId)}`);
     setConsultando(false);
-    if (!r.ok) return setError(r.error);
+    const porHuella = registrarSiPuede || porHuellaProbable;
+    if (!r.ok) {
+      if (porHuella) anotarLector(`mostrador: huella reconocida pero no se pudo abrir la ficha: «${r.error}»`);
+      return setError(r.error);
+    }
     setCandidatos([]);
+    // Para el registro: qué pasó después de reconocer el dedo (a veces «no funciona la huella» es la membresía).
+    if (porHuella) {
+      const v = r.valor.veredicto.tipo;
+      anotarLector(
+        `mostrador: ficha abierta por huella, veredicto «${v}»: ${registrarSiPuede && v === "puede_pasar" ? "se registra la entrada sola" : porHuellaProbable ? "se muestra para que recepción confirme" : "se muestra (no puede pasar solo)"}`,
+      );
+    }
     if (registrarSiPuede && r.valor.veredicto.tipo === "puede_pasar") return registrar(r.valor);
     setFicha(r.valor);
     setConfirmarHuella(porHuellaProbable);

@@ -11,6 +11,8 @@ contextBridge.exposeInMainWorld("olimpo", {
   abrirWhatsApp: () => ipcRenderer.invoke("olimpo:abrir-whatsapp"),
   instalarLector: () => ipcRenderer.invoke("olimpo:instalar-lector"),
   reiniciarAgenteLector: (opciones) => ipcRenderer.invoke("olimpo:reiniciar-agente-lector", opciones),
+  anotarLector: (datos) => ipcRenderer.invoke("olimpo:anotar-lector", datos),
+  revisarUsbLector: () => ipcRenderer.invoke("olimpo:revisar-usb-lector"),
   actualizacionLista: () => ipcRenderer.invoke("olimpo:actualizacion-lista"),
   alHaberActualizacion: (manejador) => {
     const escucha = (_evento, info) => manejador(info);

@@ -1,7 +1,7 @@
 {
   "name": "proyecto-gimnasio",
   "productName": "Olimpo GYM",
-  "version": "1.0.0-beta.45",
+  "version": "1.0.0-beta.46",
   "private": true,
   "scripts": {
     "dev": "next dev",

@@ -19,6 +19,10 @@ export interface PuenteEscritorio {
    * ventana que ya no existe). Ver electron/agenteHid.cjs.
    */
   reiniciarAgenteLector?(opciones?: { forzar?: boolean }): Promise<{ ok: true; accion: string } | { ok: false; error: string }>;
+  /** Escribe en el registro del lector (datos/huellas.log). Ver bitacoraDelLector.ts. */
+  anotarLector?(datos: { ventana: string; lineas: { t: number; texto: string }[] }): Promise<void>;
+  /** Anota en el registro del lector qué ve Windows conectado por USB. */
+  revisarUsbLector?(): Promise<void>;
   /** Versión nueva ya descargada y lista para instalar, si la hay. */
   actualizacionLista?(): Promise<{ version: string } | null>;
   /** Avisa cuando termina de descargarse una versión nueva. Devuelve cómo dejar de escuchar. */

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { escritorio } from "@/presentation/escritorio";
+import { anotarLector, anotarLectorCada, describir, duracion, vigilarVentanaParaElRegistro } from "./bitacoraDelLector";
 
 /**
  * Conexión con el lector de huellas (U.are.U 4500) desde la ventana del
@@ -55,6 +56,12 @@ import { escritorio } from "@/presentation/escritorio";
  * se cierra y se vuelve a abrir el agente: uno nuevo no recuerda ventanas
  * muertas y suelta el lector en segundos. Y si el agente no contesta (se cerró
  * o se cayó, y nadie lo vuelve a abrir hasta reiniciar la computadora), se abre.
+ *
+ * TODO SE ANOTA EN EL REGISTRO DEL LECTOR (datos/huellas.log, ver
+ * bitacoraDelLector.ts): cada cambio de estado, cada aviso del servicio de
+ * HID, cada dedo que llega (y a qué pantalla), cada renovación, reintento y
+ * reinicio del agente, y cada 30 minutos un resumen. Las conexiones se numeran
+ * (#1, #2…) para seguir cuál recibió qué.
  */
 
 export type EstadoLector =
@@ -70,7 +77,7 @@ export type EstadoLector =
   | "listo";
 
 interface LectorHid {
-  on(evento: string, manejador: (e: { samples?: unknown; quality?: number }) => void): void;
+  on(evento: string, manejador: (e?: { samples?: unknown; quality?: number } | null) => void): void;
   off(): void;
   enumerateDevices(): Promise<string[]>;
   startAcquisition(formato: number): Promise<void>;
@@ -130,6 +137,10 @@ const ENTRE_REINICIOS_DE_AGENTE_MS = 120_000;
 const ENTRE_RENOVACIONES_MS = 10_000;
 /** Lo que contesta HID ("parámetro inválido") mientras le aparta el lector a otra ventana. */
 const ERROR_OCUPADO = "0x80070057";
+/** Cada cuánto se anota un resumen de cómo está el lector. */
+const RESUMEN_MS = 30 * 60_000;
+/** Nunca revisar el USB (tarda ~1 s en Windows) más seguido que esto. */
+const ENTRE_REVISIONES_USB_MS = 60_000;
 
 /* ── Estado compartido (uno por ventana) ────────────────────────────── */
 
@@ -158,7 +169,26 @@ const oyentes = new Set<() => void>();
 interface Receptor {
   alLeer: { current: (imagenBase64: string) => void };
   alAvisar: { current: ((texto: string) => void) | undefined };
+  /** Qué pantalla es (para el registro). */
+  pantalla: string;
 }
+
+/* ── Para el registro del lector ── */
+/** Número de cada conexión con HID (#1, #2…), para seguir en el registro cuál recibió qué. */
+const numeroDe = new WeakMap<LectorHid, number>();
+let conexionesCreadas = 0;
+const n = (l: LectorHid | null) => (l ? `#${numeroDe.get(l) ?? "?"}` : "#-");
+/** Desde cuándo está en el estado actual. */
+let estadoDesde = Date.now();
+/** Dedos que llegaron desde que se abrió la ventana, y cuándo fue el último. */
+let dedosRecibidos = 0;
+let ultimoDedo = 0;
+let ultimaRevisionUsb = 0;
+/** Durante una renovación silenciosa, los pasos normales no se anotan (solo un resumen y lo que falle). */
+let silencioso = false;
+const detalle = (texto: string) => {
+  if (!silencioso) anotarLector(texto);
+};
 /** Pantallas que quieren huellas; la última abierta es la que las recibe. */
 const receptores: Receptor[] = [];
 const receptorActual = (): Receptor | undefined => receptores[receptores.length - 1];
@@ -168,10 +198,23 @@ const PRIMERA_CALIDAD_MALA = 2;
 const AVISO_CALIDAD = "No se leyó bien el dedo. Ponlo otra vez, plano y centrado, sin moverlo.";
 const AVISO_ERROR = "El lector no pudo leer el dedo. Ponlo otra vez.";
 
-function cambiar(nuevo: EstadoLector) {
+/** `motivo` solo es para el registro: por qué cambió. */
+function cambiar(nuevo: EstadoLector, motivo?: string) {
+  const pedido = nuevo;
   // Mientras el agente que se acaba de reiniciar abre su puerto no contesta: no es que falte el
   // programa (eso ofrecería instalarlo), sigue liberándose.
   if (nuevo === "sin_programa" && Date.now() < agenteArrancandoHasta) nuevo = "ocupado";
+  if (estado !== nuevo) {
+    anotarLector(
+      `estado: ${estado} → ${nuevo}${pedido !== nuevo ? " (el agente de HID se está abriendo)" : ""}${motivo ? ` — ${motivo}` : ""} (llevaba ${duracion(Date.now() - estadoDesde)}, conexión ${n(lector)})`,
+    );
+    estadoDesde = Date.now();
+    // Sin lector o sin servicio: qué ve Windows por USB (si es el cable o el programa de HID).
+    if ((nuevo === "sin_lector" || nuevo === "sin_programa") && Date.now() - ultimaRevisionUsb > ENTRE_REVISIONES_USB_MS) {
+      ultimaRevisionUsb = Date.now();
+      void escritorio()?.revisarUsbLector?.().catch(() => {});
+    }
+  }
   // El reintento se programa cada vez que algo falla, aunque ya estuviera en
   // "sin_programa". Antes solo se programaba al CAMBIAR a ese estado: si el
   // servicio tardaba más de 5 s en volver (al despertar la computadora), se
@@ -190,8 +233,13 @@ function programarReintento() {
   reintento = setTimeout(async () => {
     reintento = null;
     if ((estado !== "sin_programa" && estado !== "ocupado") || receptores.length === 0) return;
+    anotarLectorCada("reintento", 60_000, `reintento automático (estado ${estado} desde hace ${duracion(Date.now() - estadoDesde)})`);
     await atenderAgente();
-    if ((estado === "sin_programa" || estado === "ocupado") && receptores.length > 0) void reconectar(false);
+    if ((estado === "sin_programa" || estado === "ocupado") && receptores.length > 0) {
+      // Cada 5 s mientras no conteste: los pasos no se anotan (las fallas sí, resumidas).
+      silencioso = true;
+      void reconectar(false, "reintento automático").finally(() => (silencioso = false));
+    }
   }, REINTENTO_MS);
 }
 
@@ -208,20 +256,25 @@ async function atenderAgente() {
   try {
     if (estado === "ocupado" && ocupadoDesde && ahora - ocupadoDesde > REINICIAR_AGENTE_TRAS_OCUPADO_MS && ahora - ultimoReinicioDeAgente > ENTRE_REINICIOS_DE_AGENTE_MS) {
       ultimoReinicioDeAgente = ahora;
+      anotarLector(`el lector lleva ${duracion(ahora - ocupadoDesde)} ocupado: se reinicia el agente de HID`);
       // Se marca ANTES de cerrarlo: al cerrarse, la conexión avisa del fallo enseguida.
       agenteArrancandoHasta = Date.now() + 45_000;
       const r = await puente({ forzar: true });
       agenteArrancandoHasta = r.ok ? Date.now() + 15_000 : 0;
+      anotarLector(`reinicio del agente por ocupado: ${r.ok ? r.accion : `falló: ${r.error}`} en ${duracion(Date.now() - ahora)}`);
     } else if (estado === "sin_programa" && sinRespuestaDesde && ahora - sinRespuestaDesde > ABRIR_AGENTE_TRAS_SIN_RESPUESTA_MS && ahora - ultimaAperturaDeAgente > ENTRE_REINICIOS_DE_AGENTE_MS / 2) {
       ultimaAperturaDeAgente = ahora;
+      anotarLector(`el servicio de HID lleva ${duracion(ahora - sinRespuestaDesde)} sin contestar: se abre el agente si no está corriendo`);
       const r = await puente({ forzar: false });
+      anotarLector(`abrir el agente: ${r.ok ? r.accion : `falló: ${r.error}`} en ${duracion(Date.now() - ahora)}`);
       if (r.ok && r.accion === "abierto") {
         agenteArrancandoHasta = Date.now() + 15_000;
-        cambiar("ocupado");
+        cambiar("ocupado", "se acaba de abrir el agente de HID");
       }
     }
-  } catch {
+  } catch (error) {
     // Si no se pudo, se sigue reintentando como siempre.
+    anotarLector(`no se pudo atender al agente de HID: ${describir(error)}`);
   }
 }
 
@@ -250,8 +303,10 @@ function cargarScripts(): Promise<void> {
         document.head.appendChild(s);
       });
     }
+    anotarLector("scripts de HID cargados");
   })().catch((error) => {
     cargaDeScripts = null;
+    anotarLectorCada("scripts", 60_000, `no se pudieron cargar los scripts de HID: ${describir(error)}`);
     throw error;
   });
   return cargaDeScripts;
@@ -268,7 +323,9 @@ function siempreConFoco(): boolean {
   const original = prototipo?.notifyFocusChanged;
   if (!prototipo || typeof original !== "function") return false;
   if (prototipo.__olimpoSiempreConFoco) return true;
-  prototipo.notifyFocusChanged = function (this: unknown) {
+  prototipo.notifyFocusChanged = function (this: unknown, tieneFoco: boolean) {
+    // Para el registro: cuándo HID habría pausado la captura por creer que la página no tiene el foco.
+    if (!tieneFoco) anotarLectorCada("foco", 60_000, "los scripts de HID iban a avisar «sin foco» (pausaría la captura); se avisó «con foco»");
     original.call(this, true);
   };
   prototipo.__olimpoSiempreConFoco = true;
@@ -289,54 +346,84 @@ function conectar(): Promise<void> {
   conexionEnCurso ??= (async () => {
     try {
       await cargarScripts();
-      if (!siempreConFoco()) console.warn("Lector de huellas: no se pudo fijar el foco; la captura puede pausarse al cambiar de ventana.");
+      if (!siempreConFoco()) {
+        console.warn("Lector de huellas: no se pudo fijar el foco; la captura puede pausarse al cambiar de ventana.");
+        anotarLectorCada("sin-foco-fijo", 600_000, "AVISO: no se pudo fijar «siempre con foco» (otra versión de los scripts de HID); la captura puede pausarse");
+      }
       const Lector = window.dp?.devices?.FingerprintReader;
-      if (!Lector) return cambiar("sin_programa");
+      if (!Lector) return cambiar("sin_programa", "los scripts de HID no traen FingerprintReader");
       if (!lector) {
         const nuevo = new Lector();
         lector = nuevo;
-        nuevo.on("DeviceConnected", () => {
-          if (lector === nuevo) void iniciarCaptura();
+        numeroDe.set(nuevo, ++conexionesCreadas);
+        const yo = n(nuevo);
+        detalle(`conexión ${yo} creada con el servicio de HID`);
+        /** Un aviso que llegó a una conexión que ya se reemplazó: se ignora, pero se anota. */
+        const vieja = (evento: string) => {
+          if (lector === nuevo) return false;
+          anotarLector(`${yo} (ya reemplazada por ${n(lector)}) recibió ${evento}: se ignora`);
+          return true;
+        };
+        nuevo.on("DeviceConnected", (e) => {
+          if (vieja("DeviceConnected")) return;
+          anotarLector(`${yo}: HID avisa que se CONECTÓ el lector (${describir(e)})`);
+          void iniciarCaptura();
         });
-        nuevo.on("DeviceDisconnected", () => {
-          if (lector !== nuevo) return;
+        nuevo.on("DeviceDisconnected", (e) => {
+          if (vieja("DeviceDisconnected")) return;
+          anotarLector(`${yo}: HID avisa que se DESCONECTÓ el lector (${describir(e)})`);
           capturando = false;
-          cambiar("sin_lector");
+          cambiar("sin_lector", "HID avisó que se desconectó");
         });
-        nuevo.on("CommunicationFailed", () => {
-          if (lector !== nuevo) return;
+        nuevo.on("CommunicationFailed", (e) => {
+          if (vieja("CommunicationFailed")) return;
+          anotarLector(`${yo}: se perdió la comunicación con el servicio de HID (${describir(e)})`);
           capturando = false;
-          cambiar("sin_programa");
+          cambiar("sin_programa", "falló la comunicación con HID");
         });
         nuevo.on("SamplesAcquired", (e) => {
-          if (lector !== nuevo) return;
+          if (vieja("un DEDO (se pierde)")) return;
+          const sinDedo = ultimoDedo ? ` tras ${duracion(Date.now() - ultimoDedo)} sin dedo` : " (el primero de esta ventana)";
           ultimaActividad = Date.now();
-          const imagen = imagenDeMuestra(e.samples);
+          ultimoDedo = Date.now();
+          dedosRecibidos++;
+          const imagen = imagenDeMuestra(e?.samples);
           const receptor = receptorActual();
+          if (!imagen) anotarLector(`${yo}: llegó un dedo pero SIN imagen usable (${describir(Array.isArray(e?.samples) ? e?.samples[0] : e?.samples)})`);
+          else if (!receptor) anotarLector(`${yo}: llegó un dedo (${Math.round((imagen.length * 3) / 4 / 1024)} KB)${sinDedo}, pero ninguna pantalla lo espera: se pierde`);
+          else anotarLector(`${yo}: llegó un dedo (${Math.round((imagen.length * 3) / 4 / 1024)} KB)${sinDedo} → ${receptor.pantalla}`);
           if (imagen && receptor) receptor.alLeer.current(imagen);
         });
         // Si el lector sí vio el dedo pero no lo pudo usar, se dice (antes no pasaba nada y parecía descompuesto).
         nuevo.on("QualityReported", (e) => {
-          if (lector !== nuevo) return;
+          if (vieja("QualityReported")) return;
           ultimaActividad = Date.now();
-          if (typeof e.quality !== "number" || e.quality < PRIMERA_CALIDAD_MALA) return;
+          const mala = typeof e?.quality === "number" && e?.quality >= PRIMERA_CALIDAD_MALA;
+          anotarLector(`${yo}: calidad del dedo ${e?.quality ?? "?"} (${e?.quality === 0 ? "buena" : e?.quality === 1 ? "sin imagen" : mala ? "mala: se pide ponerlo otra vez" : "desconocida"})`);
+          if (!mala) return;
           receptorActual()?.alAvisar.current?.(AVISO_CALIDAD);
         });
-        nuevo.on("ErrorOccurred", () => {
-          if (lector === nuevo) receptorActual()?.alAvisar.current?.(AVISO_ERROR);
+        nuevo.on("ErrorOccurred", (e) => {
+          if (vieja("ErrorOccurred")) return;
+          anotarLector(`${yo}: el lector reportó un ERROR al leer (${describir(e)})`);
+          receptorActual()?.alAvisar.current?.(AVISO_ERROR);
         });
         // HID empezó o dejó de capturar sin que se lo pidiéramos: le movió el lector a otra conexión
         // (o se lo regresó a una ventana muerta). Se renueva la nuestra para quedarnos con él.
-        const avisoNoPedido = () => {
-          if (lector === nuevo && Date.now() - ultimoPedido > MARGEN_DE_PEDIDO_MS) programarRenovacion(3000);
+        const avisoDeCaptura = (cual: string) => () => {
+          if (vieja(cual)) return;
+          const pedido = Date.now() - ultimoPedido <= MARGEN_DE_PEDIDO_MS;
+          if (pedido) return detalle(`${yo}: HID confirma ${cual} (lo pedimos)`);
+          anotarLector(`${yo}: HID avisa ${cual} SIN que se lo pidiéramos: se renovará la conexión`);
+          programarRenovacion(3000, `HID avisó ${cual} sin pedirlo`);
         };
-        nuevo.on("AcquisitionStarted", avisoNoPedido);
-        nuevo.on("AcquisitionStopped", avisoNoPedido);
+        nuevo.on("AcquisitionStarted", avisoDeCaptura("que empezó a capturar"));
+        nuevo.on("AcquisitionStopped", avisoDeCaptura("que dejó de capturar"));
       }
       iniciarRevision();
       await iniciarCaptura();
-    } catch {
-      cambiar("sin_programa");
+    } catch (error) {
+      cambiar("sin_programa", `no se pudo conectar: ${describir(error)}`);
     } finally {
       conexionEnCurso = null;
     }
@@ -360,27 +447,37 @@ function iniciarCaptura(): Promise<void> {
 
 async function pedirCaptura(actual: LectorHid) {
   if (capturando) return;
+  const yo = n(actual);
+  const inicio = Date.now();
+  let paso = "buscar lectores";
   try {
     const lectores = await conLimite(actual.enumerateDevices(), ESPERA_MAXIMA_MS);
-    if (lector !== actual) return;
-    if (lectores.length === 0) return cambiar("sin_lector");
+    if (lector !== actual) return detalle(`${yo}: se reemplazó mientras buscaba lectores`);
+    detalle(`${yo}: HID ve ${lectores.length} lector(es) en ${duracion(Date.now() - inicio)}`);
+    if (lectores.length === 0) return cambiar("sin_lector", "HID no ve ningún lector");
     ultimoPedido = Date.now();
+    paso = "empezar a capturar";
     await conLimite(actual.startAcquisition(FORMATO_PNG), ESPERA_MAXIMA_MS);
-    if (lector !== actual) return;
+    if (lector !== actual) return detalle(`${yo}: se reemplazó mientras empezaba a capturar`);
     capturando = true;
     ultimaActividad = Date.now();
-    cambiar("listo");
+    detalle(`${yo}: captura encendida en ${duracion(Date.now() - inicio)}`);
+    cambiar("listo", `captura encendida en ${yo}`);
     // Venía de estar ocupado por una ventana muerta: esta conexión pudo quedar muerta.
     if (estuvoOcupado) {
       estuvoOcupado = false;
-      programarRenovacion(RENOVAR_TRAS_OCUPADO_MS);
+      programarRenovacion(RENOVAR_TRAS_OCUPADO_MS, "venía de estar ocupado");
     }
   } catch (error) {
-    if (lector !== actual) return;
-    if (error instanceof Error && error.message === ERROR_OCUPADO) {
+    if (lector !== actual) return detalle(`${yo}: falló al ${paso} pero ya se había reemplazado (${describir(error)})`);
+    const ocupado = error instanceof Error && error.message === ERROR_OCUPADO;
+    // El «ocupado» se repite cada 5 s mientras dura: se anota resumido (el cambio de estado sí se anota siempre).
+    if (ocupado) anotarLectorCada("ocupado", 30_000, `${yo}: HID contestó OCUPADO (${ERROR_OCUPADO}) al ${paso}: le aparta el lector a otra ventana`);
+    else anotarLectorCada(`falla-${paso}`, 30_000, `${yo}: falló al ${paso} tras ${duracion(Date.now() - inicio)}: ${describir(error)}`);
+    if (ocupado) {
       estuvoOcupado = true;
-      cambiar("ocupado");
-    } else cambiar("sin_programa");
+      cambiar("ocupado", `HID contestó ocupado al ${paso}`);
+    } else cambiar("sin_programa", `falló al ${paso}: ${describir(error)}`);
   }
 }
 
@@ -399,12 +496,23 @@ async function soltar(viejo: LectorHid) {
   canal.onConnectionFailed = () => canal.resetReconnectTimer();
   // Solo se detiene la captura si sigue conectada: pedirlo sin conexión la volvería a abrir.
   ultimoPedido = Date.now();
-  if (canal.isConnected()) await conLimite(viejo.stopAcquisition(), ESPERA_AL_SOLTAR_MS).catch(() => {});
+  const inicio = Date.now();
+  const conectada = canal.isConnected();
+  let resultado = "ya estaba desconectada";
+  if (conectada) {
+    resultado = await conLimite(viejo.stopAcquisition(), ESPERA_AL_SOLTAR_MS).then(
+      () => "HID soltó el lector",
+      (error) => `HID no confirmó que lo soltara (${describir(error)})`,
+    );
+  }
   try {
     canal.disconnect();
   } catch {
     // Ya estaba cerrada.
   }
+  const texto = `${n(viejo)} cerrada: ${resultado} en ${duracion(Date.now() - inicio)}`;
+  if (resultado.startsWith("HID no")) anotarLector(texto);
+  else detalle(texto);
 }
 
 /**
@@ -423,6 +531,7 @@ function olvidarConexionHid() {
   }
   const configuracion = window.WebSdkCore?.configurator;
   if (configuracion) {
+    if (configuracion.m_port) detalle(`se olvida el puerto ${configuracion.m_port} del servicio de HID (se pedirá de nuevo)`);
     configuracion.m_port = undefined;
     configuracion.m_srp = undefined;
   }
@@ -437,10 +546,12 @@ let reconexionEnCurso: Promise<void> | null = null;
  * la pantalla se quedaba en "Conectando…" para siempre. Los clics extra
  * mientras ya se reconecta no hacen nada más.
  */
-function reconectar(mostrarConectando = true): Promise<void> {
-  if (mostrarConectando) cambiar("conectando");
+function reconectar(mostrarConectando = true, motivo = "reintento"): Promise<void> {
+  if (mostrarConectando) cambiar("conectando", motivo);
+  if (reconexionEnCurso) detalle(`reconectar (${motivo}): ya se estaba reconectando, se espera esa`);
   reconexionEnCurso ??= (async () => {
     try {
+      detalle(`reconectar (${motivo}): se suelta ${n(lector)} y se conecta de nuevo`);
       // Nunca se suelta un lector a media conexión.
       if (conexionEnCurso) await conexionEnCurso;
       const viejo = lector;
@@ -466,9 +577,14 @@ let reinicioCompletoEnCurso: Promise<void> | null = null;
  * (comprobado el 24/11/2026). Uno recién abierto lee siempre. Tarda unos segundos.
  */
 function reiniciarCompleto(): Promise<void> {
+  if (reinicioCompletoEnCurso) anotarLector("clic en «Reiniciar»/«Reintentar» mientras ya se reiniciaba: se espera ese");
   reinicioCompletoEnCurso ??= (async () => {
+    const inicio = Date.now();
+    anotarLector(
+      `▶ CLIC en «Reiniciar»/«Reintentar» (estado ${estado} desde hace ${duracion(inicio - estadoDesde)}, conexión ${n(lector)}, último dedo ${ultimoDedo ? `hace ${duracion(inicio - ultimoDedo)}` : "ninguno en esta ventana"})`,
+    );
     try {
-      cambiar("conectando");
+      cambiar("conectando", "clic en Reiniciar");
       const puente = escritorio()?.reiniciarAgenteLector;
       if (puente) {
         if (conexionEnCurso) await conexionEnCurso;
@@ -479,11 +595,16 @@ function reiniciarCompleto(): Promise<void> {
         capturando = false;
         if (viejo) await soltar(viejo);
         agenteArrancandoHasta = Date.now() + 45_000;
-        const r = await puente({ forzar: true }).catch(() => null);
+        const r = await puente({ forzar: true }).catch((error) => {
+          anotarLector(`Reiniciar: no se pudo pedir el reinicio del agente (${describir(error)})`);
+          return null;
+        });
         agenteArrancandoHasta = r?.ok ? Date.now() + 15_000 : 0;
         ultimoReinicioDeAgente = Date.now();
+        if (r) anotarLector(`Reiniciar: agente de HID ${r.ok ? r.accion : `falló: ${r.error}`}`);
       }
-      await reconectar(true);
+      await reconectar(true, "clic en Reiniciar");
+      anotarLector(`Reiniciar terminó en ${duracion(Date.now() - inicio)}: estado ${estado}, conexión ${n(lector)}`);
     } finally {
       reinicioCompletoEnCurso = null;
     }
@@ -496,20 +617,31 @@ function reiniciarCompleto(): Promise<void> {
  * menos de un cuarto de segundo; un dedo que llegue justo en ese instante se
  * pierde y se vuelve a poner, pero una conexión muerta ya no se queda así.
  */
-function renovar() {
-  if (receptores.length === 0 || reconexionEnCurso || conexionEnCurso) return;
+function renovar(motivo: string) {
+  if (receptores.length === 0 || reconexionEnCurso || conexionEnCurso) {
+    detalle(`renovación (${motivo}) omitida: ${receptores.length === 0 ? "ninguna pantalla usa el lector" : "ya se estaba conectando"}`);
+    return;
+  }
   ultimaRenovacion = Date.now();
   ultimaActividad = Date.now();
-  void reconectar(false);
+  // Se anota en una sola línea al terminar (pasa cada minuto sin dedos); lo que falle sí se anota aparte.
+  const inicio = Date.now();
+  const antes = n(lector);
+  silencioso = true;
+  void reconectar(false, motivo).finally(() => {
+    silencioso = false;
+    anotarLector(`renovación (${motivo}): ${antes} → ${n(lector)} en ${duracion(Date.now() - inicio)}, estado ${estado}`);
+  });
 }
 
 /** Renueva dentro de `ms` (una sola vez aunque se pida varias, y nunca dos muy seguidas). */
-function programarRenovacion(ms: number) {
-  if (renovacion) return;
+function programarRenovacion(ms: number, motivo: string) {
+  if (renovacion) return detalle(`renovación (${motivo}) ya estaba programada`);
   const espera = Math.max(ms, ultimaRenovacion + ENTRE_RENOVACIONES_MS - Date.now());
   renovacion = setTimeout(() => {
     renovacion = null;
-    if (estado === "listo") renovar();
+    if (estado === "listo") renovar(motivo);
+    else detalle(`renovación (${motivo}) cancelada: el estado es ${estado}`);
   }, espera);
 }
 
@@ -523,15 +655,26 @@ function iniciarRevision() {
   if (revisionIniciada) return;
   revisionIniciada = true;
   let oculta = false;
+  let ultimaRevision = Date.now();
   setInterval(() => {
+    // Si el intervalo tardó mucho más de lo normal, la computadora estuvo suspendida (o la ventana congelada).
+    const pasaron = Date.now() - ultimaRevision;
+    ultimaRevision = Date.now();
+    if (pasaron > REVISION_MS * 4) anotarLector(`la revisión del lector no corrió en ${duracion(pasaron)} (suspensión o ventana congelada)`);
     if (document.visibilityState !== "visible") return;
-    if (estado === "listo" && Date.now() - ultimaActividad > RENOVAR_SIN_ACTIVIDAD_MS) renovar();
+    if (estado === "listo" && Date.now() - ultimaActividad > RENOVAR_SIN_ACTIVIDAD_MS) renovar(`sin dedo en ${duracion(Date.now() - ultimaActividad)}`);
   }, REVISION_MS);
+  // Resumen cada media hora: así se ve que la ventana seguía viva y en qué estado.
+  setInterval(() => {
+    anotarLector(
+      `resumen: estado ${estado} desde hace ${duracion(Date.now() - estadoDesde)}, conexión ${n(lector)} (${conexionesCreadas} creadas), ${dedosRecibidos} dedos recibidos, último ${ultimoDedo ? `hace ${duracion(Date.now() - ultimoDedo)}` : "ninguno"}, pantallas: ${receptores.map((r) => r.pantalla).join(", ") || "ninguna"}, página ${document.visibilityState}${document.hasFocus() ? " con foco" : " sin foco"}`,
+    );
+  }, RESUMEN_MS);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") oculta = true;
     else if (oculta) {
       oculta = false;
-      if (estado === "listo") programarRenovacion(500);
+      if (estado === "listo") programarRenovacion(500, "la ventana volvió a verse");
     }
   });
 }
@@ -550,10 +693,11 @@ function escucharAlPrograma() {
   if (escuchandoAlPrograma || !puente) return;
   escuchandoAlPrograma = true;
   puente((fase) => {
+    anotarLector(`el programa avisa que reinicia el agente de HID: ${fase === "inicio" ? "va a empezar (se suelta la conexión)" : "terminó (se vuelve a conectar)"}`);
     if (fase === "inicio") {
       agenteArrancandoHasta = Date.now() + 45_000;
       ultimoReinicioDeAgente = Date.now();
-      cambiar("conectando");
+      cambiar("conectando", "el programa reinicia el agente de HID");
       soltandoPorElPrograma = (async () => {
         if (conexionEnCurso) await conexionEnCurso.catch(() => {});
         if (reconexionEnCurso) await reconexionEnCurso.catch(() => {});
@@ -570,9 +714,18 @@ function escucharAlPrograma() {
     void (async () => {
       if (soltandoPorElPrograma) await soltandoPorElPrograma;
       // Sin pantalla del lector abierta no se conecta: la próxima que se abra conecta sola.
-      if (receptores.length > 0) await reconectar(true);
+      if (receptores.length > 0) await reconectar(true, "el agente de HID se reinició");
+      else anotarLector("el agente se reinició sin pantalla del lector abierta: se conectará al abrir una");
     })();
   });
+}
+
+/** «mostrador» o «registro de huella» (los ids de socio no van al registro). */
+function pantallaActual(): string {
+  const ruta = location.pathname;
+  if (ruta.startsWith("/panel")) return "mostrador";
+  if (ruta.startsWith("/socios/")) return "registro de huella";
+  return ruta.replace(/\/[0-9a-f-]{8,}/gi, "/…");
 }
 
 function suscribir(avisar: () => void) {
@@ -602,15 +755,18 @@ export function useLectorDeHuellas(
 
   useEffect(() => {
     if (!activo) return;
+    vigilarVentanaParaElRegistro();
     escucharAlPrograma();
-    const receptor: Receptor = { alLeer: alLeerActual, alAvisar: alAvisarActual };
+    const receptor: Receptor = { alLeer: alLeerActual, alAvisar: alAvisarActual, pantalla: pantallaActual() };
     receptores.push(receptor);
+    anotarLector(`pantalla ${receptor.pantalla} empieza a recibir huellas (estado ${estado}, conexión ${n(lector)}, ${receptores.length} pantalla(s) esperando)`);
     // Solo se conecta si aún no hay lector (o si se cayó); si ya está listo, no se toca.
     void conectar();
     if (estado === "sin_programa") programarReintento();
     return () => {
       const i = receptores.indexOf(receptor);
       if (i >= 0) receptores.splice(i, 1);
+      anotarLector(`pantalla ${receptor.pantalla} deja de recibir huellas (quedan ${receptores.length})`);
     };
   }, [activo]);
 

@@ -123,6 +123,15 @@ export default async function PaginaRespaldos({ searchParams }: { searchParams: 
       </PanelTabla>
 
       <Panel
+        titulo="Diagnóstico del lector de huellas"
+        descripcion="Si el lector falla, descarga este archivo y mándalo por WhatsApp a quien te da soporte. Trae el registro de lo que pasó con el lector (no incluye las huellas ni la base de datos)."
+      >
+        <a href="/api/huellas/diagnostico" className="boton-secundario w-fit">
+          Descargar diagnóstico del lector
+        </a>
+      </Panel>
+
+      <Panel
         titulo="Restaurar un respaldo"
         descripcion="Reemplaza toda la información del programa por la de un respaldo: por ejemplo, al instalar el programa en una computadora nueva. Antes se guarda automáticamente una copia de la información actual."
         className="shadow-[inset_0_0_0_1.5px_rgb(168_35_27/0.25)]"

@@ -26,7 +26,8 @@ const {
   instalarAlSalir,
 } = require("./actualizador.cjs");
 const { raizDelCodigo, confirmarVersion, revertirVersion, limpiarVersionesViejas } = require("./versiones.cjs");
-const { reiniciarAgente, vigilarSuspension } = require("./agenteHid.cjs");
+const { reiniciarAgente, vigilarSuspension, vigilarAgente, dispositivosDelLector, versionDelAgente } = require("./agenteHid.cjs");
+const { crearRegistroDelLector } = require("./registroLector.cjs");
 
 const NOMBRE = "Olimpo GYM";
 const MODO_DEV = process.argv.includes("--dev");
@@ -67,12 +68,18 @@ async function iniciar() {
   // (los archivos se están reemplazando): se avisa y no se abre.
   if (await actualizacionInstalandose()) return;
   registrarPuente();
+  anotarInicioEnRegistroDelLector();
   // Al despertar de la suspensión (o desbloquear tras un rato), agente de HID nuevo (ver agenteHid.cjs).
   vigilarSuspension({
     monitor: powerMonitor,
-    avisar: (fase) => enviarAVentana("olimpo:agente-lector", fase),
+    avisar: (fase) => {
+      anotarEnRegistroDelLector(`se avisa a la ventana que el agente de HID se reinicia: ${fase}`);
+      enviarAVentana("olimpo:agente-lector", fase);
+    },
     anotar: anotarEnRegistroDelLector,
   });
+  vigilarEnergiaParaElRegistro();
+  vigilarAgente({ anotar: anotarEnRegistroDelLector });
   ventana = crearVentana();
   await abrirPrograma();
 }
@@ -94,9 +101,10 @@ function enviarAVentana(canal, ...datos) {
  * arranque del servidor y nunca impide que el programa abra.
  */
 async function agenteLimpioAlAbrir() {
+  const inicio = Date.now();
   try {
     const r = await reiniciarAgente({ forzar: true });
-    anotarEnRegistroDelLector(`agente de HID al abrir el programa: ${r.ok ? r.accion : `no se pudo (${r.error})`}`);
+    anotarEnRegistroDelLector(`agente de HID al abrir el programa: ${r.ok ? r.accion : `no se pudo (${r.error})`} en ${Date.now() - inicio} ms`);
   } catch (error) {
     anotarEnRegistroDelLector(`agente de HID al abrir el programa: falló (${error instanceof Error ? error.message : error})`);
   }
@@ -224,6 +232,7 @@ function crearVentana() {
     }
   });
   nueva.on("closed", () => (ventana = null));
+  vigilarVentanaParaElRegistro(nueva);
   return nueva;
 }
 
@@ -269,9 +278,23 @@ function registrarPuente() {
   ipcMain.handle("olimpo:reiniciar-agente-lector", async (evento, opciones) => {
     if (!delPrograma(evento)) return { ok: false, error: "Acción no permitida." };
     const forzar = Boolean(opciones?.forzar);
+    const inicio = Date.now();
+    anotarEnRegistroDelLector(`la ventana pide ${forzar ? "reiniciar" : "abrir si no corre"} el agente de HID`);
     const r = await reiniciarAgente({ forzar });
-    anotarEnRegistroDelLector(`agente de HID (${forzar ? "reiniciar" : "abrir si no corre"}): ${r.ok ? r.accion : `falló: ${r.error}`}`);
+    anotarEnRegistroDelLector(`agente de HID (${forzar ? "reiniciar" : "abrir si no corre"}): ${r.ok ? r.accion : `falló: ${r.error}`} en ${Date.now() - inicio} ms`);
+    if (!r.ok) anotarEnRegistroDelLector(`USB: ${await dispositivosDelLector()}`);
     return r;
+  });
+  // La ventana anota lo que pasa con el lector (lectorDeHuellas.ts). Va directo aquí y no al
+  // servidor: así se anota aunque el servidor no conteste.
+  ipcMain.handle("olimpo:anotar-lector", (evento, datos) => {
+    if (!delPrograma(evento)) return;
+    anotarLineasDeLaVentana(datos);
+  });
+  // La ventana no encuentra el lector o el servicio de HID: se anota qué ve Windows por USB.
+  ipcMain.handle("olimpo:revisar-usb-lector", async (evento) => {
+    if (!delPrograma(evento)) return;
+    anotarEnRegistroDelLector(`USB: ${await dispositivosDelLector()}`);
   });
   ipcMain.handle("olimpo:actualizacion-lista", (evento) => (delPrograma(evento) ? versionLista() : null));
   // Botón «Buscar actualización»: revisa ya; si hay versión nueva, al terminar de bajarla abre la ventana de actualizar.
@@ -345,15 +368,67 @@ function esDeLaApp(url) {
   return (hostname === "127.0.0.1" || hostname === "localhost") && port === String(puertoApp);
 }
 
-/** Misma bitácora del lector que usa el servidor (datos/huellas.log): ahí se ve todo lo del lector junto. */
-function anotarEnRegistroDelLector(texto) {
-  try {
-    const carpeta = path.join(app.getPath("userData"), "datos");
-    fs.mkdirSync(carpeta, { recursive: true });
-    fs.appendFileSync(path.join(carpeta, "huellas.log"), `${new Date().toISOString()} ${texto}\n`);
-  } catch {
-    // Solo es para diagnosticar.
-  }
+/** Registro del lector de huellas (datos/huellas.log), ver registroLector.cjs. */
+const registroDelLector = crearRegistroDelLector(() => path.join(app.getPath("userData"), "datos"));
+const anotarEnRegistroDelLector = (texto) => registroDelLector.anotar(texto);
+const anotarLineasDeLaVentana = (datos) => registroDelLector.anotarLineasDeLaVentana(datos);
+
+/** Al abrir: versión del programa, de Windows, del agente de HID y qué lector ve Windows por USB. */
+function anotarInicioEnRegistroDelLector() {
+  const os = require("node:os");
+  anotarEnRegistroDelLector(
+    `══ se abrió el programa: versión ${app.getVersion()}, Electron ${process.versions.electron}, Windows ${os.release()} (${os.arch()}), equipo encendido hace ${Math.round(os.uptime() / 60)} min`,
+  );
+  void (async () => {
+    try {
+      anotarEnRegistroDelLector(`agente de HID: ${await versionDelAgente()}`);
+      anotarEnRegistroDelLector(`USB al abrir: ${await dispositivosDelLector()}`);
+    } catch {
+      // Solo es para diagnosticar.
+    }
+  })();
+}
+
+/** Suspensión, bloqueo, batería y apagado: cosas que suelen dejar el lector sin responder. */
+function vigilarEnergiaParaElRegistro() {
+  let suspendidaDesde = 0;
+  let bloqueadaDesde = 0;
+  powerMonitor.on("suspend", () => {
+    suspendidaDesde = Date.now();
+    anotarEnRegistroDelLector("la computadora se va a suspender");
+  });
+  powerMonitor.on("resume", () => {
+    anotarEnRegistroDelLector(`la computadora despertó${suspendidaDesde ? ` (estuvo suspendida ${Math.round((Date.now() - suspendidaDesde) / 60_000)} min)` : ""}`);
+    suspendidaDesde = 0;
+    setTimeout(async () => anotarEnRegistroDelLector(`USB tras despertar: ${await dispositivosDelLector()}`), 5_000).unref();
+  });
+  powerMonitor.on("lock-screen", () => {
+    bloqueadaDesde = Date.now();
+    anotarEnRegistroDelLector("sesión de Windows bloqueada");
+  });
+  powerMonitor.on("unlock-screen", () => {
+    anotarEnRegistroDelLector(`sesión de Windows desbloqueada${bloqueadaDesde ? ` (estuvo bloqueada ${Math.round((Date.now() - bloqueadaDesde) / 60_000)} min)` : ""}`);
+    bloqueadaDesde = 0;
+  });
+  powerMonitor.on("on-ac", () => anotarEnRegistroDelLector("conectada a la corriente"));
+  powerMonitor.on("on-battery", () => anotarEnRegistroDelLector("funcionando con batería (Windows puede ahorrar energía en el USB)"));
+  powerMonitor.on("shutdown", () => anotarEnRegistroDelLector("Windows se está apagando"));
+}
+
+/** La ventana se congela, se cae, se recarga o pierde el foco (el servicio de HID entrega el dedo según el foco). */
+function vigilarVentanaParaElRegistro(nueva) {
+  const contenido = nueva.webContents;
+  contenido.on("render-process-gone", (_e, detalle) => anotarEnRegistroDelLector(`la ventana se cayó: ${detalle.reason} (código ${detalle.exitCode})`));
+  contenido.on("did-fail-load", (_e, codigo, descripcion, url) => {
+    if (!String(url).startsWith("data:")) anotarEnRegistroDelLector(`la ventana no pudo cargar (${codigo} ${descripcion})`);
+  });
+  nueva.on("unresponsive", () => anotarEnRegistroDelLector("la ventana dejó de responder (congelada)"));
+  nueva.on("responsive", () => anotarEnRegistroDelLector("la ventana volvió a responder"));
+  nueva.on("minimize", () => anotarEnRegistroDelLector("ventana minimizada"));
+  nueva.on("restore", () => anotarEnRegistroDelLector("ventana restaurada"));
+  nueva.on("focus", () => anotarEnRegistroDelLector("ventana con foco"));
+  nueva.on("blur", () => anotarEnRegistroDelLector("ventana sin foco (se usa otra ventana)"));
+  nueva.on("closed", () => anotarEnRegistroDelLector("ventana cerrada"));
 }
 
 /** La petición viene de la ventana del programa (no de otra página). */
@@ -477,6 +552,7 @@ app.on("window-all-closed", () => app.quit());
 app.on("before-quit", (evento) => {
   // Con una versión nueva lista, primero se respalda (el servidor sigue vivo para hacerlo).
   if (detenerCierreParaRespaldar(evento)) return;
+  if (!saliendo) anotarEnRegistroDelLector("══ se cierra el programa");
   saliendo = true;
   servidor?.kill();
 });

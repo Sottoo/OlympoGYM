@@ -155,4 +155,52 @@ function vigilarSuspension({ monitor, avisar, anotar, esperas = {} }) {
   });
 }
 
-module.exports = { reiniciarAgente, vigilarSuspension };
+/**
+ * Para el registro del lector: qué ve Windows conectado por USB que parezca
+ * el lector (nombre y estado: «OK», «Error», «Unknown»…). Así se distingue un
+ * lector desconectado o con el controlador dañado de un problema del agente.
+ * Devuelve un texto corto; nunca falla.
+ */
+async function dispositivosDelLector() {
+  // También los que Windows conoce pero no están conectados ahora: así se ve si se desconectó el cable.
+  // VID_05BA es DigitalPersona (el U.are.U 4500 aparece como «U.are.U® Fingerprint Reader»).
+  const comando =
+    "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-PnpDevice -ErrorAction SilentlyContinue | Where-Object { $_.InstanceId -match 'VID_05BA' -or $_.FriendlyName -match 'U\\.are\\.U|DigitalPersona|Fingerprint|huella' } | ForEach-Object { $(if ($_.Present) { 'CONECTADO' } else { 'desconectado' }) + ' (' + $_.Status + ') ' + $_.FriendlyName }";
+  const { error, salida } = await ejecutar("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", comando]);
+  const lineas = salida.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (lineas.length > 0) return lineas.join(" | ");
+  return error ? `no se pudo consultar (${error.message.split(/\r?\n/)[0]})` : "Windows no conoce ningún lector de huellas (nunca se ha conectado uno)";
+}
+
+/** Versión del agente instalado (o por qué no se sabe). */
+async function versionDelAgente() {
+  const ruta = rutaDelAgente();
+  if (!ruta) return `no está instalado (${NOMBRE} no está en Program Files\\HID Global)`;
+  const { salida } = await ejecutar("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `(Get-Item -LiteralPath '${ruta.replace(/'/g, "''")}').VersionInfo.FileVersion`]);
+  return `${ruta} versión ${salida.trim() || "?"}`;
+}
+
+/**
+ * Revisa cada `cadaMs` si el agente sigue corriendo y anota cuando cambia
+ * (se cayó, alguien lo cerró, volvió a abrir). Con el agente caído el lector
+ * no lee a nadie aunque esté conectado.
+ */
+function vigilarAgente({ anotar, cadaMs = 60_000 }) {
+  let antes = null;
+  const revisar = async () => {
+    try {
+      const ahora = await corriendo();
+      if (antes !== null && ahora !== antes) {
+        anotar(ahora ? "el agente de HID volvió a estar corriendo" : "el agente de HID DEJÓ de correr (se cerró o se cayó)");
+        anotar(`USB: ${await dispositivosDelLector()}`);
+      }
+      antes = ahora;
+    } catch {
+      // Solo es para diagnosticar.
+    }
+  };
+  void revisar();
+  setInterval(revisar, cadaMs).unref();
+}
+
+module.exports = { reiniciarAgente, vigilarSuspension, vigilarAgente, dispositivosDelLector, versionDelAgente };

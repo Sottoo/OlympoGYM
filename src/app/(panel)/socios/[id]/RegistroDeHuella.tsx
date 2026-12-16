@@ -6,6 +6,7 @@ import { Icono } from "@/presentation/components/Icono";
 import { Selector } from "@/presentation/components/formulario/Selector";
 import { Etiqueta } from "@/presentation/components/formulario/Formulario";
 import { useLectorDeHuellas } from "@/presentation/components/huellas/lectorDeHuellas";
+import { anotarLector } from "@/presentation/components/huellas/bitacoraDelLector";
 import { AyudaLector } from "@/presentation/components/huellas/AyudaLector";
 import { accionBorrarHuella, accionRegistrarHuella } from "./huella-acciones";
 
@@ -187,9 +188,16 @@ function Toques({ socioId, dedo, alTerminar, alCancelar }: { socioId: string; de
   };
 
   const { estado: lector, reconectar } = useLectorDeHuellas(async (imagen) => {
-    if (enCurso.current) return;
+    if (enCurso.current) {
+      anotarLector("registro de huella: llegó otro dedo mientras se procesaba el anterior: se ignora");
+      return;
+    }
     setOcupado(true);
+    const inicio = Date.now();
     const r = await enviarToque(imagen, toques);
+    anotarLector(
+      `registro de huella: toque ${toques.length + 1} respondió en ${Date.now() - inicio} ms: ${r.ok ? (r.coincide ? "coincide" : "NO coincide con los anteriores") : `error «${r.error}»`}`,
+    );
     if (!r.ok) {
       setOcupado(false);
       return setMensaje({ texto: r.error, error: true });
@@ -212,6 +220,7 @@ function Toques({ socioId, dedo, alTerminar, alCancelar }: { socioId: string; de
     }
     setMensaje({ texto: "Guardando la huella…", error: false });
     const guardado = await accionRegistrarHuella({ socioId, dedo, toques: nuevos, consentimiento: true });
+    anotarLector(`registro de huella: ${guardado.ok ? "huella guardada" : `no se guardó: «${guardado.error}»`}`);
     setOcupado(false);
     if (guardado.ok) return alTerminar();
     setToques([]);

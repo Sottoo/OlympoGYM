@@ -57,11 +57,13 @@ function funciones(): Funciones {
   let lib: LibraryHandle;
   try {
     lib = koffi.load("dpfj.dll");
-  } catch {
+  } catch (error) {
+    anotarEnRegistroDelLector(`no se pudo cargar el motor de huellas dpfj.dll: ${error instanceof Error ? error.message : String(error)}`);
     throw new ErrorDeDominio(
       "Falta el programa del lector de huellas en esta computadora. Instala «HID Authentication Device Client» y vuelve a intentarlo.",
     );
   }
+  anotarEnRegistroDelLector("motor de huellas dpfj.dll cargado");
   global.__fingerJet = {
     crearDesdeImagen: lib.func(
       "int dpfj_create_fmd_from_raw(const uint8_t* image, uint32_t size, uint32_t width, uint32_t height, uint32_t dpi, int finger_pos, uint32_t cbeff_id, int fmd_type, _Out_ uint8_t* fmd, _Inout_ uint32_t* fmd_size)",
@@ -101,18 +103,32 @@ export class MotorFingerJet implements MotorDeHuellas {
       throw new ErrorDeDominio("Uno de los toques no sirvió para registrar la huella. Vuelve a empezar.");
     }
     const f = funciones();
-    if (f.iniciarRegistro(FORMATO_ANSI_378) !== 0) throw new ErrorDeDominio("No se pudo preparar el registro de la huella. Intenta de nuevo.");
+    const inicio = f.iniciarRegistro(FORMATO_ANSI_378);
+    if (inicio !== 0) {
+      anotarEnRegistroDelLector(`registro: el motor no pudo empezar a combinar los toques (código 0x${(inicio >>> 0).toString(16)})`);
+      throw new ErrorDeDominio("No se pudo preparar el registro de la huella. Intenta de nuevo.");
+    }
     try {
       let r = FALTAN_MUESTRAS;
       for (const m of muestras) {
         r = f.agregarAlRegistro(FORMATO_ANSI_378, m, m.length, 0) >>> 0;
         if (r === 0) break;
-        if (r !== FALTAN_MUESTRAS) throw new ErrorDeDominio("Uno de los toques no sirvió para registrar la huella. Vuelve a empezar.");
+        if (r !== FALTAN_MUESTRAS) {
+          anotarEnRegistroDelLector(`registro: el motor rechazó un toque al combinar (código 0x${r.toString(16)})`);
+          throw new ErrorDeDominio("Uno de los toques no sirvió para registrar la huella. Vuelve a empezar.");
+        }
       }
-      if (r !== 0) throw new ErrorDeDominio("Los toques no alcanzaron para registrar la huella. Vuelve a empezar, con el dedo plano y centrado.");
+      if (r !== 0) {
+        anotarEnRegistroDelLector(`registro: ${muestras.length} toques no alcanzaron para armar la huella`);
+        throw new ErrorDeDominio("Los toques no alcanzaron para registrar la huella. Vuelve a empezar, con el dedo plano y centrado.");
+      }
       const salida = Buffer.alloc(TAMANO_MAXIMO_PLANTILLA);
       const tamano = [salida.length];
-      if (f.crearRegistro(salida, tamano) !== 0) throw new ErrorDeDominio("No se pudo registrar la huella. Vuelve a empezar.");
+      const creado = f.crearRegistro(salida, tamano);
+      if (creado !== 0) {
+        anotarEnRegistroDelLector(`registro: el motor no pudo crear la huella combinada (código 0x${(creado >>> 0).toString(16)})`);
+        throw new ErrorDeDominio("No se pudo registrar la huella. Vuelve a empezar.");
+      }
       return new Uint8Array(salida.subarray(0, tamano[0]));
     } finally {
       f.terminarRegistro();
@@ -196,8 +212,11 @@ export function esPlantillaValida(p: Uint8Array): boolean {
  */
 export function pngAEscalaDeGrises(png: Uint8Array): { ancho: number; alto: number; gris: Buffer } {
   const datos = Buffer.from(png.buffer, png.byteOffset, png.byteLength);
-  const invalida = () => new ErrorDeDominio("La imagen del lector llegó dañada. Pon el dedo otra vez.");
-  if (datos.length < 33 || datos.readUInt32BE(0) !== 0x89504e47) throw invalida();
+  const invalida = (motivo: string) => {
+    anotarEnRegistroDelLector(`imagen dañada (${motivo}, ${datos.length} bytes)`);
+    return new ErrorDeDominio("La imagen del lector llegó dañada. Pon el dedo otra vez.");
+  };
+  if (datos.length < 33 || datos.readUInt32BE(0) !== 0x89504e47) throw invalida("no es PNG");
 
   let ancho = 0, alto = 0, profundidad = 0, tipo = -1;
   let paleta: Buffer | null = null;
@@ -207,27 +226,29 @@ export function pngAEscalaDeGrises(png: Uint8Array): { ancho: number; alto: numb
     const nombre = datos.toString("ascii", pos + 4, pos + 8);
     const cuerpo = datos.subarray(pos + 8, pos + 8 + largo);
     if (nombre === "IHDR") {
+      // Un encabezado cortado hacía que se leyera fuera de la imagen (RangeError sin explicar).
+      if (cuerpo.length < 13) throw invalida("encabezado PNG incompleto");
       ancho = cuerpo.readUInt32BE(0);
       alto = cuerpo.readUInt32BE(4);
       profundidad = cuerpo[8];
       tipo = cuerpo[9];
-      if (cuerpo[12] !== 0) throw invalida();
+      if (cuerpo[12] !== 0) throw invalida("PNG entrelazado");
     } else if (nombre === "PLTE") paleta = cuerpo;
     else if (nombre === "IDAT") idat.push(cuerpo);
     else if (nombre === "IEND") break;
     pos += 12 + largo;
   }
   const canales = ({ 0: 1, 3: 1, 4: 2, 2: 3, 6: 4 } as Record<number, number>)[tipo];
-  if (!canales || profundidad !== 8 || ancho < 100 || alto < 100 || ancho > 2000 || alto > 2000 || (tipo === 3 && !paleta)) throw invalida();
+  if (!canales || profundidad !== 8 || ancho < 100 || alto < 100 || ancho > 2000 || alto > 2000 || (tipo === 3 && !paleta)) throw invalida(`PNG ${ancho}x${alto}, tipo ${tipo}, ${profundidad} bits`);
 
   let crudo: Buffer;
   try {
     crudo = inflateSync(Buffer.concat(idat));
   } catch {
-    throw invalida();
+    throw invalida("no se pudo descomprimir");
   }
   const porFila = ancho * canales;
-  if (crudo.length < (porFila + 1) * alto) throw invalida();
+  if (crudo.length < (porFila + 1) * alto) throw invalida("imagen incompleta");
 
   // Quita los filtros de cada fila (PNG guarda cada fila como diferencia con la anterior).
   const px = Buffer.alloc(porFila * alto);
