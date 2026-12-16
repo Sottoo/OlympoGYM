@@ -8,7 +8,7 @@ import { Encabezado } from "@/presentation/components/Encabezado";
 import { Insignia } from "@/presentation/components/Insignia";
 import { Marcador } from "@/presentation/components/Marcador";
 import { MensajeExito, Vacio } from "@/presentation/components/Mensajes";
-import { BotonesRespaldo, CarpetaExtra, FormularioRestaurar } from "./AccionesRespaldo";
+import { BotonDiagnostico, BotonesRespaldo, CarpetaExtra, FormularioRestaurar } from "./AccionesRespaldo";
 
 export const metadata: Metadata = { title: "Respaldos" };
 export const dynamic = "force-dynamic";
@@ -124,11 +124,9 @@ export default async function PaginaRespaldos({ searchParams }: { searchParams: 
 
       <Panel
         titulo="Diagnóstico del lector de huellas"
-        descripcion="Si el lector falla, descarga este archivo y mándalo por WhatsApp a quien te da soporte. Trae el registro de lo que pasó con el lector (no incluye las huellas ni la base de datos)."
+        descripcion="Si el lector falla, descarga este archivo y mándalo por WhatsApp a quien te da soporte. Trae el registro del lector y la lista de fallas que el programa detectó solo, con su hora (no incluye las huellas ni la base de datos)."
       >
-        <a href="/api/huellas/diagnostico" className="boton-secundario w-fit">
-          Descargar diagnóstico del lector
-        </a>
+        <BotonDiagnostico />
       </Panel>
 
       <Panel

@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { reabrirSesionTrasRestaurar, verificarPermiso } from "@/infrastructure/auth/autenticacion";
+import { guardarDiagnostico } from "@/infrastructure/huellas/registroDelLector";
 import { cambiarCarpetaExtra, guardarRespaldo, restaurarRespaldo } from "@/infrastructure/respaldo/respaldo";
 import { mensajeDeError } from "@/presentation/acciones/estadoFormulario";
 
@@ -51,4 +52,14 @@ export async function accionRestaurar(_: { error?: string }, formData: FormData)
   revalidatePath("/", "layout");
   if (!(await reabrirSesionTrasRestaurar(quien.id))) redirect("/login");
   redirect(`/respaldos?restaurado=${encodeURIComponent(copiaPrevia)}`);
+}
+
+/** «Descargar diagnóstico del lector» en el programa de escritorio: lo guarda en Documentos y dice dónde quedó. */
+export async function accionGuardarDiagnostico(): Promise<Resultado<{ nombre: string; ruta: string }>> {
+  try {
+    await verificarPermiso("respaldos.gestionar");
+    return { ok: true, valor: guardarDiagnostico() };
+  } catch (error) {
+    return { ok: false, error: mensajeDeError(error) };
+  }
 }

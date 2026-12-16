@@ -13,11 +13,11 @@ import { HuecoDeSello, Sello } from "@/presentation/components/Sello";
 import { Avatar } from "@/presentation/components/Avatar";
 import { Icono, type NombreIcono } from "@/presentation/components/Icono";
 import { EstadoMembresia } from "@/presentation/components/Insignia";
-import { type EstadoLector, TEXTO_ESTADO_LECTOR, useLectorDeHuellas } from "@/presentation/components/huellas/lectorDeHuellas";
+import { type EstadoLector, estadoDelLectorParaElRegistro, TEXTO_ESTADO_LECTOR, useLectorDeHuellas } from "@/presentation/components/huellas/lectorDeHuellas";
 import { anotarLector } from "@/presentation/components/huellas/bitacoraDelLector";
 import { AyudaLector } from "@/presentation/components/huellas/AyudaLector";
 import { describirDiasRestantes, fechaLocal, formatearDinero, formatearFecha, formatearHora, plural } from "@/shared/formato";
-import { accionCobrarVisita, accionDeshacerEntrada, accionRegistrarEntrada } from "./acciones";
+import { accionAnotarEntradaSinHuella, accionCobrarVisita, accionDeshacerEntrada, accionRegistrarEntrada, type OrigenDeFicha } from "./acciones";
 
 interface Registro {
   id: string;
@@ -80,6 +80,8 @@ export function Mostrador({
   const identificando = useRef(false);
   /** Huella que llegó mientras se guardaba la entrada anterior: se atiende en cuanto termine. */
   const huellaEnEspera = useRef<string | null>(null);
+  /** Cómo se abrió la ficha actual (para el registro del lector: socios con huella que entran sin ella). */
+  const origenDeFicha = useRef<OrigenDeFicha>("busqueda");
 
   // Lector de huellas: quien pone el dedo se identifica igual que con la credencial escaneada.
   const { estado: lector, reconectar: reconectarLector } = useLectorDeHuellas(identificarHuella, true, (texto) => {
@@ -119,7 +121,7 @@ export function Mostrador({
     if (!r.ok) return setError(r.error);
     setTexto("");
     // Segura: se registra sola como con la credencial. Probable: se abre su ficha y recepción confirma.
-    abrirFicha(r.valor.socioId, r.valor.seguro, !r.valor.seguro);
+    abrirFicha(r.valor.socioId, r.valor.seguro, !r.valor.seguro, "huella");
   }
 
   // Búsqueda mientras se escribe: una pausa corta y, si se sigue escribiendo,
@@ -156,13 +158,14 @@ export function Mostrador({
     campo.current?.focus();
   }
 
-  async function abrirFicha(socioId: string, registrarSiPuede = false, porHuellaProbable = false) {
+  async function abrirFicha(socioId: string, registrarSiPuede = false, porHuellaProbable = false, origen: OrigenDeFicha = "busqueda") {
+    origenDeFicha.current = origen;
     setError(null);
     setConfirmarHuella(false);
     setConsultando(true);
     const r = await consultar<FichaDeEntrada>(`/api/mostrador/ficha/${encodeURIComponent(socioId)}`);
     setConsultando(false);
-    const porHuella = registrarSiPuede || porHuellaProbable;
+    const porHuella = origen === "huella";
     if (!r.ok) {
       if (porHuella) anotarLector(`mostrador: huella reconocida pero no se pudo abrir la ficha: «${r.error}»`);
       return setError(r.error);
@@ -201,6 +204,10 @@ export function Mostrador({
   }
 
   function terminar(f: FichaDeEntrada, entrada: { id: string; registradaEn: string; cobrado?: number; visitaId?: string }) {
+    // Entró sin huella: si tiene una registrada, el servidor lo anota como posible falla del lector.
+    if (origenDeFicha.current !== "huella") {
+      void accionAnotarEntradaSinHuella(f.socio.id, origenDeFicha.current, estadoDelLectorParaElRegistro()).catch(() => {});
+    }
     setRegistro({
       id: entrada.id,
       nombre: f.nombre,
@@ -249,7 +256,7 @@ export function Mostrador({
       const exacto = r.ok ? r.valor.find((c) => c.numero === Number(buscado)) : undefined;
       if (exacto) {
         setTexto("");
-        return abrirFicha(exacto.socioId, true);
+        return abrirFicha(exacto.socioId, true, false, "credencial");
       }
       return setError(r.ok ? `No hay ningún socio con el número ${buscado}.` : r.error);
     }

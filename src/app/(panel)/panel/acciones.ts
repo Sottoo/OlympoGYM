@@ -2,7 +2,9 @@
 
 import { revalidatePath } from "next/cache";
 import type { MetodoPago } from "@/domain/entities/Pago";
+import { obtenerAcceso } from "@/infrastructure/auth/autenticacion";
 import { casosDeUso } from "@/infrastructure/contenedor";
+import { anotarEnRegistroDelLector, MARCA_POSIBLE_FALLA } from "@/infrastructure/huellas/registroDelLector";
 import { mensajeDeError } from "@/presentation/acciones/estadoFormulario";
 
 export type Resultado<T> = { ok: true; valor: T } | { ok: false; error: string };
@@ -58,4 +60,28 @@ export async function accionGuardarFondoDeCaja(monto: number): Promise<Resultado
     revalidatePath("/ventas");
   }
   return resultado;
+}
+
+/** Cómo se abrió la ficha en el mostrador. */
+export type OrigenDeFicha = "huella" | "credencial" | "busqueda";
+
+/**
+ * Registro del lector: un socio que TIENE huella registrada entró por su
+ * credencial o buscándolo por nombre. Casi siempre es que el lector no lo leyó
+ * o no lo reconoció (y recepción lo resolvió a mano sin decir nada): así el
+ * diagnóstico encuentra las fallas sin que nadie anote la hora. Nunca guarda
+ * el nombre ni el id del socio. Nunca falla (solo es para diagnosticar).
+ */
+export async function accionAnotarEntradaSinHuella(socioId: string, origen: OrigenDeFicha, lector: string): Promise<void> {
+  try {
+    if ((await obtenerAcceso()).tipo !== "autorizado" || typeof socioId !== "string") return;
+    const huellas = await (await casosDeUso()).listarHuellasDeSocio.ejecutar(socioId);
+    if (huellas.length === 0) return;
+    const como = origen === "credencial" ? "con su credencial" : "buscándolo por nombre o en la lista";
+    anotarEnRegistroDelLector(
+      `${MARCA_POSIBLE_FALLA} un socio con ${huellas.length} huella(s) registrada(s) entró ${como}, no con el dedo (lector: ${String(lector).slice(0, 200)})`,
+    );
+  } catch {
+    // Solo es para diagnosticar.
+  }
 }

@@ -720,6 +720,16 @@ function escucharAlPrograma() {
   });
 }
 
+/** Para el registro: cómo estaba el lector en este momento (p. ej. cuando alguien entra sin huella). Nunca lanza. */
+export function estadoDelLectorParaElRegistro(): string {
+  try {
+    const ahora = Date.now();
+    return `${estado} desde hace ${duracion(ahora - estadoDesde)}, último dedo ${ultimoDedo ? `hace ${duracion(ahora - ultimoDedo)}` : "ninguno en esta ventana"}`;
+  } catch {
+    return "?";
+  }
+}
+
 /** «mostrador» o «registro de huella» (los ids de socio no van al registro). */
 function pantallaActual(): string {
   const ruta = location.pathname;

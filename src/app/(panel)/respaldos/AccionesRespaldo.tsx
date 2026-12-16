@@ -5,7 +5,7 @@ import { useActionState, useEffect, useState, useTransition } from "react";
 import { BotonEnviar } from "@/presentation/components/BotonEnviar";
 import { MensajeError } from "@/presentation/components/Mensajes";
 import { escritorio } from "@/presentation/escritorio";
-import { accionCambiarCarpetaExtra, accionCrearRespaldo, accionRestaurar } from "./acciones";
+import { accionCambiarCarpetaExtra, accionCrearRespaldo, accionGuardarDiagnostico, accionRestaurar } from "./acciones";
 
 type Aviso = { tono: "ok" | "error" | "info"; texto: React.ReactNode } | null;
 
@@ -148,5 +148,50 @@ export function FormularioRestaurar() {
         </BotonEnviar>
       </div>
     </form>
+  );
+}
+
+/**
+ * «Descargar diagnóstico del lector»: en el programa de escritorio se guarda
+ * solo en Documentos y se abre la carpeta con el archivo seleccionado (sin
+ * «Guardar como», que confundía); en un navegador se descarga.
+ */
+export function BotonDiagnostico() {
+  const [trabajando, iniciar] = useTransition();
+  const [aviso, setAviso] = useState<Aviso>(null);
+
+  function descargar() {
+    setAviso(null);
+    const puente = escritorio();
+    if (!puente) {
+      window.location.href = "/api/huellas/diagnostico";
+      return;
+    }
+    iniciar(async () => {
+      const r = await accionGuardarDiagnostico();
+      if (!r.ok) return setAviso({ tono: "error", texto: r.error });
+      await puente.mostrarArchivo(r.valor.ruta);
+      setAviso({
+        tono: "info",
+        texto: (
+          <>
+            <strong className="font-semibold">Diagnóstico listo.</strong> Se abrió la carpeta con el archivo{" "}
+            <span className="font-medium">{r.valor.nombre}</span> seleccionado. Arrástralo a WhatsApp y mándalo a quien te da soporte.{" "}
+            <button type="button" onClick={() => void puente.abrirWhatsApp()} className="enlace">
+              Abrir WhatsApp
+            </button>
+          </>
+        ),
+      });
+    });
+  }
+
+  return (
+    <div className="grid gap-3">
+      <button type="button" onClick={descargar} disabled={trabajando} className="boton-secundario w-fit">
+        {trabajando ? "Preparando el diagnóstico…" : "Descargar diagnóstico del lector"}
+      </button>
+      <AvisoAccion aviso={aviso} />
+    </div>
   );
 }

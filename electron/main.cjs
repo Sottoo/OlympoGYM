@@ -25,7 +25,7 @@ const {
   seEstaCerrandoParaActualizar,
   instalarAlSalir,
 } = require("./actualizador.cjs");
-const { raizDelCodigo, confirmarVersion, revertirVersion, limpiarVersionesViejas } = require("./versiones.cjs");
+const { raizDelCodigo, confirmarVersion, revertirVersion, limpiarVersionesViejas, versionActiva } = require("./versiones.cjs");
 const { reiniciarAgente, vigilarSuspension, vigilarAgente, dispositivosDelLector, versionDelAgente } = require("./agenteHid.cjs");
 const { crearRegistroDelLector } = require("./registroLector.cjs");
 
@@ -378,7 +378,7 @@ const anotarLineasDeLaVentana = (datos) => registroDelLector.anotarLineasDeLaVen
 function anotarInicioEnRegistroDelLector() {
   const os = require("node:os");
   anotarEnRegistroDelLector(
-    `══ se abrió el programa: versión ${app.getVersion()}, Electron ${process.versions.electron}, Windows ${os.release()} (${os.arch()}), equipo encendido hace ${Math.round(os.uptime() / 60)} min`,
+    `══ se abrió el programa: versión ${versionActiva()}${process.env.OLIMPO_RAIZ ? "" : " (la del instalador)"}, Electron ${process.versions.electron}, Windows ${os.release()} (${os.arch()}), equipo encendido hace ${Math.round(os.uptime() / 60)} min`,
   );
   void (async () => {
     try {
@@ -416,7 +416,7 @@ function vigilarEnergiaParaElRegistro() {
   powerMonitor.on("shutdown", () => anotarEnRegistroDelLector("Windows se está apagando"));
 }
 
-/** La ventana se congela, se cae, se recarga o pierde el foco (el servicio de HID entrega el dedo según el foco). */
+/** La ventana se congela, se cae, se recarga o se minimiza (el foco lo anota la propia ventana: bitacoraDelLector.ts). */
 function vigilarVentanaParaElRegistro(nueva) {
   const contenido = nueva.webContents;
   contenido.on("render-process-gone", (_e, detalle) => anotarEnRegistroDelLector(`la ventana se cayó: ${detalle.reason} (código ${detalle.exitCode})`));
@@ -427,8 +427,6 @@ function vigilarVentanaParaElRegistro(nueva) {
   nueva.on("responsive", () => anotarEnRegistroDelLector("la ventana volvió a responder"));
   nueva.on("minimize", () => anotarEnRegistroDelLector("ventana minimizada"));
   nueva.on("restore", () => anotarEnRegistroDelLector("ventana restaurada"));
-  nueva.on("focus", () => anotarEnRegistroDelLector("ventana con foco"));
-  nueva.on("blur", () => anotarEnRegistroDelLector("ventana sin foco (se usa otra ventana)"));
   nueva.on("closed", () => anotarEnRegistroDelLector("ventana cerrada"));
 }
 

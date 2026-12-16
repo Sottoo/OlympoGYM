@@ -1,8 +1,11 @@
 import "server-only";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { strToU8, zipSync } from "fflate";
 import path from "node:path";
 import { entorno } from "../config/entorno";
+import { resumenDeFallas } from "./fallasDelLector";
+
+export { MARCA_POSIBLE_FALLA } from "./fallasDelLector";
 
 /**
  * Registro de lo que pasa con cada huella (huellas.log, junto a la base de
@@ -85,7 +88,8 @@ const COLA_SERVIDOR = 1024 * 1024;
 /**
  * El .zip de «Descargar diagnóstico del lector» (página de Respaldos): todos
  * los huellas.log (el actual, .1, .2, .3 y alguno que se haya quedado a medio
- * rotar), el final de servidor.log y un leeme con la versión y la hora.
+ * rotar), fallas.txt (las fallas que se encontraron solas, en hora local: ver
+ * fallasDelLector.ts), el final de servidor.log y un leeme con la versión y la hora.
  * El cliente lo manda por WhatsApp y se lee aquí sin entrar a su computadora.
  */
 export function paqueteDeDiagnostico(): { nombre: string; contenido: Uint8Array } {
@@ -112,16 +116,52 @@ export function paqueteDeDiagnostico(): { nombre: string; contenido: Uint8Array 
   } catch {
     // Al desarrollar no existe.
   }
+  try {
+    const textos = nombres.filter((n) => archivos[n]).map((n) => Buffer.from(archivos[n]).toString("utf8"));
+    archivos["fallas.txt"] = strToU8(resumenDeFallas(textos, entorno.zonaHoraria));
+  } catch (error) {
+    archivos["fallas.txt"] = strToU8(`No se pudo armar el resumen de fallas: ${error instanceof Error ? error.message : String(error)}\r\n`);
+  }
   const incluidos = Object.keys(archivos).sort();
   archivos["leeme.txt"] = strToU8(
     [
       `Diagnóstico del lector de huellas — Olimpo GYM ${entorno.versionPrograma}`,
       `Generado: ${ahora.toISOString()} (hora local ${ahora.toLocaleString("es-MX", { timeZone: entorno.zonaHoraria })})`,
       `Archivos: ${incluidos.length ? incluidos.map((n) => `${n} (${Math.ceil(archivos[n].length / 1024)} KB)`).join(", ") : "ninguno: todavía no hay registro"}`,
+      "Empieza por fallas.txt: cada posible falla del lector con su hora local.",
       "Las horas dentro de los .log están en UTC (México centro = UTC−6).",
       "",
     ].join("\r\n"),
   );
   const fecha = ahora.toLocaleDateString("sv-SE", { timeZone: entorno.zonaHoraria });
   return { nombre: `diagnostico-lector-${fecha}.zip`, contenido: zipSync(archivos, { level: 6 }) };
+}
+
+/** Cuántos diagnósticos guardados se conservan (los anteriores se borran). */
+const DIAGNOSTICOS_GUARDADOS = 5;
+
+/**
+ * Guarda el diagnóstico en Documentos\Olimpo GYM\Diagnóstico del lector (junto
+ * a la carpeta de respaldos) y devuelve dónde quedó, para abrir la carpeta con
+ * el archivo seleccionado y mandarlo por WhatsApp (sin «Guardar como»).
+ */
+export function guardarDiagnostico(): { nombre: string; ruta: string } {
+  const carpeta = path.join(path.dirname(entorno.rutaRespaldos), "Diagnóstico del lector");
+  mkdirSync(carpeta, { recursive: true });
+  const { nombre: base, contenido } = paqueteDeDiagnostico();
+  // Con la hora: varios el mismo día no se pisan.
+  const hora = new Date().toLocaleTimeString("es-MX", { timeZone: entorno.zonaHoraria, hour12: false }).replace(/:/g, "");
+  const nombre = base.replace(/\.zip$/, `-${hora}.zip`);
+  const ruta = path.join(carpeta, nombre);
+  writeFileSync(ruta, contenido);
+  try {
+    const viejos = readdirSync(carpeta)
+      .filter((n) => /^diagnostico-lector-.*\.zip$/.test(n))
+      .sort()
+      .slice(0, -DIAGNOSTICOS_GUARDADOS);
+    for (const n of viejos) rmSync(path.join(carpeta, n), { force: true });
+  } catch {
+    // Que sobren unos archivos no importa.
+  }
+  return { nombre, ruta };
 }
